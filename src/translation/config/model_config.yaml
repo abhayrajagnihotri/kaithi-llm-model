@@ -1,0 +1,73 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Kaithi Translation Model Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+# This file is loaded by the translation pipeline at startup.
+# Override any field via environment variables or by editing values here.
+# ─────────────────────────────────────────────────────────────────────────────
+
+model:
+  # HuggingFace model ID or local directory path.
+  # Replace with your fine-tuned checkpoint once available.
+  name_or_path: "meta-llama/Llama-3-8B-Instruct"
+
+  # Optional: path to a LoRA adapter checkpoint directory.
+  # Leave empty ("") to skip adapter loading.
+  adapter_path: ""
+
+  # Tokenizer source — leave empty to reuse model's tokenizer.
+  tokenizer_name_or_path: ""
+
+  # Quantisation settings (requires bitsandbytes).
+  load_in_8bit: false
+  load_in_4bit: false
+
+inference:
+  # Maximum number of new tokens the model may generate per request.
+  max_new_tokens: 256
+
+  # Sampling temperature — lower values = more deterministic output.
+  temperature: 0.7
+
+  # Nucleus sampling probability mass.
+  top_p: 0.9
+
+  # Top-k sampling cutoff (0 = disabled).
+  top_k: 50
+
+  # Penalty applied to already-generated tokens to reduce repetition.
+  repetition_penalty: 1.1
+
+  # Whether to use sampling; false = greedy decoding.
+  do_sample: true
+
+  # Target device: "cpu" | "cuda" | "mps"
+  # "mps" is recommended for Apple Silicon Macs.
+  device: "cpu"
+
+tokenizer:
+  # Backend: "placeholder" | "huggingface" | "sentencepiece" | "bpe" | "wordpiece"
+  backend: "placeholder"
+
+  # Hard cap on input token count.
+  max_length: 512
+
+  # Silently truncate sequences that exceed max_length.
+  truncation: true
+
+  # Pad sequences to max_length.
+  padding: false
+
+prompt:
+  # Default prompt strategy: "zero_shot" | "instruction" | "few_shot" | "fine_tuned"
+  default_strategy: "zero_shot"
+
+ocr:
+  # TrOCR model used for Kaithi manuscript OCR.
+  # Replace with a Kaithi-fine-tuned checkpoint when available.
+  model_name_or_path: "microsoft/trocr-base-handwritten"
+
+  # Maximum image dimension (width or height) after resize.
+  max_image_size: 1024
+
+  # Maximum upload file size in megabytes.
+  max_upload_mb: 20
