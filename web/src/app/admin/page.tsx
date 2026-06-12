@@ -1,0 +1,80 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+
+import { DatasetStatsCards } from "@/components/dataset/DatasetStatsCards";
+import { AdminShell } from "@/components/layout/AdminShell";
+import { Button } from "@/components/ui/Button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useAuth } from "@/context/AuthContext";
+import { fetchDatasetStats, fetchUserCount } from "@/lib/api/client";
+import type { DatasetStats } from "@/types/dataset";
+
+export default function AdminPage() {
+  const { user } = useAuth();
+  const [userCount, setUserCount] = useState(0);
+  const [stats, setStats] = useState<DatasetStats>({
+    total: 0,
+    pending: 0,
+    approved: 0,
+    rejected: 0,
+  });
+
+  useEffect(() => {
+    fetchUserCount().then(setUserCount).catch(() => setUserCount(0));
+    fetchDatasetStats().then(setStats).catch(() => {
+      // Stats remain at zero on error.
+    });
+  }, []);
+
+  return (
+    <AdminShell
+      title="Welcome Admin"
+      description="Monitor dataset submissions and platform activity."
+    >
+      <div className="space-y-8">
+        <DatasetStatsCards stats={stats} />
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>Registered Users</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-4xl font-bold text-indigo-600 dark:text-indigo-400">
+                {userCount}
+              </p>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Total users in PostgreSQL
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Signed in as</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-lg font-semibold text-slate-900 dark:text-white">
+                {user?.name}
+              </p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">{user?.email}</p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Quick Actions</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Link href="/admin/uploads">
+              <Button>Review All Uploads</Button>
+            </Link>
+          </CardContent>
+        </Card>
+      </div>
+    </AdminShell>
+  );
+}

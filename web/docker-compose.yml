@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kaithi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kaithi
+      POSTGRES_PASSWORD: kaithi
+      POSTGRES_DB: kaithi_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - kaithi_pgdata:/var/lib/postgresql/data
+
+volumes:
+  kaithi_pgdata:

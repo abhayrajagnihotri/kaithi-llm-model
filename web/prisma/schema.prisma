@@ -1,0 +1,48 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  user
+  admin
+}
+
+enum DatasetStatus {
+  pending
+  approved
+  rejected
+}
+
+model User {
+  id        String         @id @default(cuid())
+  name      String
+  email     String         @unique
+  password  String
+  role      Role           @default(user)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  datasets  DatasetEntry[]
+
+  @@map("users")
+}
+
+model DatasetEntry {
+  id               String        @id @default(cuid())
+  userId           String
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kaithiImagePath  String?
+  kaithiText       String?
+  hindiTranslation String
+  status           DatasetStatus @default(pending)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@map("dataset_entries")
+}
