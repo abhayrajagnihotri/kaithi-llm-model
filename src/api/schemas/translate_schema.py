@@ -54,14 +54,7 @@ class TranslateRequest(BaseModel):
 
 
 class TranslateResponse(BaseModel):
-    """Response returned by POST /translate.
-
-    Attributes:
-        hindi_text: Hindi translation produced by the model.
-        source_text: Original Kaithi input echoed back.
-        strategy_used: Prompt strategy that was applied.
-        message: Human-readable status message.
-    """
+    """Response returned by POST /translate."""
 
     hindi_text: str = Field(
         ...,
@@ -83,36 +76,43 @@ class TranslateResponse(BaseModel):
 
 
 class TranslateImageResponse(BaseModel):
-    """Response returned by POST /translate-image.
+    """Response returned by POST /translate-image on success.
 
     Attributes:
-        extracted_kaithi_text: Kaithi text produced by the OCR pipeline.
-        translated_hindi_text: Hindi translation produced by the translation pipeline.
-        char_count_ocr: Character count of the OCR output.
-        message: Human-readable status message.
+        success: Whether the pipeline completed successfully.
+        ocr_text: Kaithi text extracted by TrOCR.
+        translated_text: Hindi translation from the Llama model.
+        error: Populated only when ``success`` is ``False``.
     """
 
-    extracted_kaithi_text: str = Field(
+    success: bool = Field(
         ...,
-        description="Kaithi text extracted from the uploaded image by the OCR pipeline.",
+        description="True when OCR and translation both succeeded.",
     )
-    translated_hindi_text: str = Field(
-        ...,
-        description="Hindi translation of the extracted Kaithi text.",
+    ocr_text: str | None = Field(
+        default=None,
+        description="Kaithi text extracted from the uploaded image.",
     )
-    char_count_ocr: int = Field(
-        ...,
-        ge=0,
-        description="Character count of the OCR output.",
+    translated_text: str | None = Field(
+        default=None,
+        description="Hindi translation of the OCR output.",
     )
-    message: str = Field(
-        default="OCR and translation completed successfully.",
-        description="Human-readable status message.",
+    error: str | None = Field(
+        default=None,
+        description="Error message when success is False.",
     )
 
-    model_config = {"json_schema_extra": {"example": {
-        "extracted_kaithi_text": "𑂍𑂶𑂟𑂲 𑂧𑂶𑂩𑂅𑂶",
-        "translated_hindi_text": "कैथी लिपि",
-        "char_count_ocr": 12,
-        "message": "OCR and translation completed successfully.",
-    }}}
+    model_config = {"json_schema_extra": {"examples": [
+        {
+            "success": True,
+            "ocr_text": "𑂍𑂶𑂟𑂲 𑂧𑂶𑂩𑂅𑂶",
+            "translated_text": "कैथी लिपि",
+            "error": None,
+        },
+        {
+            "success": False,
+            "ocr_text": None,
+            "translated_text": None,
+            "error": "Unsupported image format 'application/pdf'.",
+        },
+    ]}}

@@ -3,20 +3,30 @@
 import logging
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import JSONResponse
 
-from src.api.dependencies.providers import get_pipeline_service, get_translation_service
+from src.api.dependencies.providers import get_translation_service
 from src.api.schemas.translate_schema import (
     TranslateImageResponse,
     TranslateRequest,
     TranslateResponse,
 )
-from src.api.services.pipeline_service import PipelineService
 from src.api.services.translation_service import TranslationService
-from src.translation.prompts.prompt_manager import PromptStrategy
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Translation"])
+
+
+def _error_response(status_code: int, message: str) -> JSONResponse:
+    """Return a consistent JSON error body for the web client."""
+    return JSONResponse(
+        status_code=status_code,
+        content=TranslateImageResponse(
+            success=False,
+            error=message,
+        ).model_dump(),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -31,28 +41,14 @@ router = APIRouter(tags=["Translation"])
     summary="Translate Kaithi text to Hindi",
     description=(
         "Accepts raw Kaithi script text and returns the Hindi translation "
-        "produced by the LLM pipeline.  An optional ``strategy`` field "
-        "controls the prompt template used (``zero_shot``, ``instruction``, "
-        "``few_shot``, ``fine_tuned``)."
+        "produced by the LLM pipeline."
     ),
 )
 async def translate_text(
     request: TranslateRequest,
     service: TranslationService = Depends(get_translation_service),
 ) -> TranslateResponse:
-    """Translate a Kaithi text string to Hindi.
-
-    Args:
-        request: JSON request body with ``kaithi_text`` and optional overrides.
-        service: Injected translation service singleton.
-
-    Returns:
-        :class:`~src.api.schemas.translate_schema.TranslateResponse`.
-
-    Raises:
-        422: If the request body fails validation.
-        500: If the translation pipeline raises an unexpected error.
-    """
+    """Translate a Kaithi text string to Hindi."""
     logger.info(
         "POST /translate — strategy='%s', input_chars=%d",
         request.strategy.value,
@@ -97,66 +93,38 @@ async def translate_text(
     status_code=status.HTTP_200_OK,
     summary="OCR + translate a manuscript image to Hindi",
     description=(
-        "Upload a scanned Kaithi manuscript image. The API runs the OCR "
-        "pipeline to extract Kaithi text and then translates it to Hindi. "
-        "Both intermediate (Kaithi) and final (Hindi) outputs are returned."
+        "Upload a Kaithi manuscript image as multipart form field ``image``. "
+        "The API runs TrOCR to extract text, then Llama to produce Hindi."
     ),
+    responses={
+        422: {"model": TranslateImageResponse},
+        500: {"model": TranslateImageResponse},
+    },
 )
 async def translate_image(
-    file: UploadFile = File(
+    image: UploadFile = File(
         ...,
-        description="Scanned manuscript image. Supported formats: JPEG, PNG, TIFF, BMP, WebP.",
+        description="Kaithi manuscript image (JPEG, PNG, TIFF, BMP, or WebP).",
     ),
-    strategy: PromptStrategy = PromptStrategy.ZERO_SHOT,
-    max_tokens: int | None = None,
-    temperature: float | None = None,
-    service: PipelineService = Depends(get_pipeline_service),
-) -> TranslateImageResponse:
-    """Run the combined OCR + translation pipeline on an uploaded image.
-
-    Args:
-        file: Multipart image upload.
-        strategy: Prompt strategy forwarded to the translation stage.
-        max_tokens: Optional max-tokens override for the translator.
-        temperature: Optional temperature override for the translator.
-        service: Injected pipeline service singleton.
-
-    Returns:
-        :class:`~src.api.schemas.translate_schema.TranslateImageResponse`
-        with both OCR output and Hindi translation.
-
-    Raises:
-        422: If the image upload or text validation fails.
-        500: If the OCR or translation pipeline raises an unexpected error.
-    """
-    logger.info(
-        "POST /translate-image — filename='%s', strategy='%s'",
-        file.filename,
-        strategy.value,
-    )
+    service: TranslationService = Depends(get_translation_service),
+) -> TranslateImageResponse | JSONResponse:
+    """Run OCR + translation on an uploaded Kaithi image."""
+    logger.info("POST /translate-image — filename='%s'", image.filename)
 
     try:
-        result = await service.run(
-            file=file,
-            strategy=strategy,
-            max_tokens=max_tokens,
-            temperature=temperature,
-        )
+        result = await service.translate_image(file=image)
     except ValueError as exc:
         logger.warning("POST /translate-image validation error: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
+        return _error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
     except RuntimeError as exc:
         logger.error("POST /translate-image pipeline error: %s", exc, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="OCR or translation pipeline failed. Please try again.",
-        ) from exc
+        return _error_response(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "OCR or translation pipeline failed. Please try again.",
+        )
 
     return TranslateImageResponse(
-        extracted_kaithi_text=result.extracted_kaithi_text,
-        translated_hindi_text=result.translated_hindi_text,
-        char_count_ocr=len(result.extracted_kaithi_text),
+        success=True,
+        ocr_text=result.ocr_text,
+        translated_text=result.translated_text,
     )

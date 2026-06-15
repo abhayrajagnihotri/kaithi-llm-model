@@ -1,12 +1,15 @@
 export interface TrainingExportRecord {
-  image: string | null;
-  translation: string;
+  fileUrl: string;
+  fileName: string;
+  language: string;
+  validationScore: number | null;
+  status: string;
 }
 
 export interface ExportStatistics {
-  totalApproved: number;
+  totalReady: number;
   totalImages: number;
-  totalTranslations: number;
+  totalTextFiles: number;
 }
 
 export type ExportFormat = "json" | "jsonl" | "csv";

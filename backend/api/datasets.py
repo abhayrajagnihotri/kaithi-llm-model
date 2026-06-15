@@ -1,0 +1,150 @@
+"""Dataset collection & management API routes."""
+
+from __future__ import annotations
+
+import logging
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
+from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
+
+from backend.api.auth import AuthUser, get_current_user, require_admin
+from backend.models.database import get_db
+from backend.services.dataset_service import DatasetService
+from backend.api.schemas import (
+    DatasetDetailResponse,
+    DatasetListResponse,
+    DatasetStatisticsResponse,
+    DatasetUploadResponse,
+    dataset_to_detail,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/datasets", tags=["Datasets"])
+
+
+@router.post(
+    "/upload",
+    response_model=DatasetUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload a dataset file",
+)
+async def upload_dataset(
+    file: UploadFile = File(..., description="Kaithi image or text file"),
+    language: str = Form(default="kaithi"),
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    content_length: Optional[int] = Header(default=None, alias="Content-Length"),
+) -> DatasetUploadResponse | JSONResponse:
+    logger.info("POST /api/datasets/upload user=%s file=%s", user.id, file.filename)
+    service = DatasetService(db)
+    result = await service.upload_dataset(
+        user_id=user.id,
+        file=file,
+        language=language,
+        content_length=content_length,
+    )
+
+    if not result.success:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content=DatasetUploadResponse(
+                success=False,
+                error=result.error,
+                message=result.message,
+            ).model_dump(),
+        )
+
+    return DatasetUploadResponse(
+        success=True,
+        dataset_id=result.dataset_id,
+        status=result.status,
+        file_url=result.file_url,
+        message=result.message,
+    )
+
+
+@router.get(
+    "",
+    response_model=DatasetListResponse,
+    summary="List current user's datasets",
+)
+def list_datasets(
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DatasetListResponse:
+    service = DatasetService(db)
+    datasets = service.list_user_datasets(user.id)
+    return DatasetListResponse(
+        success=True,
+        datasets=[dataset_to_detail(d) for d in datasets],
+    )
+
+
+@router.get(
+    "/statistics",
+    response_model=DatasetStatisticsResponse,
+    summary="Dataset upload statistics",
+)
+def dataset_statistics(
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DatasetStatisticsResponse:
+    service = DatasetService(db)
+    stats = service.get_statistics(user.id)
+    return DatasetStatisticsResponse(success=True, **stats.__dict__)
+
+
+@router.get(
+    "/admin/export-stats",
+    summary="Admin monitoring — export statistics for training-ready datasets",
+)
+def admin_export_stats(
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    service = DatasetService(db)
+    return {"success": True, "stats": service.get_export_statistics()}
+
+
+@router.get(
+    "/admin/export-records",
+    summary="Admin monitoring — export records for training-ready datasets",
+)
+def admin_export_records(
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    service = DatasetService(db)
+    records = [
+        {
+            "file_url": dataset.file_url,
+            "file_path": dataset.file_path,
+            "file_name": dataset.file_name,
+            "language": dataset.language,
+            "validation_score": dataset.validation_score,
+            "status": dataset.status.value,
+        }
+        for dataset in service.list_exportable_datasets()
+    ]
+    return {"success": True, "records": records}
+
+
+@router.get(
+    "/{dataset_id}",
+    response_model=DatasetDetailResponse,
+    summary="Get dataset details",
+)
+def get_dataset(
+    dataset_id: str,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DatasetDetailResponse:
+    service = DatasetService(db)
+    dataset = service.get_dataset(dataset_id, user.id)
+    if dataset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found.")
+    return DatasetDetailResponse(success=True, dataset=dataset_to_detail(dataset))

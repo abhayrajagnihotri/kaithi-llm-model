@@ -2,16 +2,35 @@
 
 This service is the sole boundary between the API layer and the translation
 domain modules (``KaithiTokenizer``, ``PromptManager``, ``LlamaTranslator``).
-Routes never import domain objects directly.
+For image uploads it also coordinates with :class:`OCRService` to run the full
+Image → OCR → Llama → Hindi flow.  Routes never import domain objects directly.
 """
 
-import logging
+from __future__ import annotations
 
-from src.translation.model.llama_translator import InferenceConfig, LlamaTranslator, ModelConfig
+import logging
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from fastapi import UploadFile
+
+from src.translation.config.loader import load_translation_configs
+from src.translation.model.llama_translator import LlamaTranslator
 from src.translation.prompts.prompt_manager import PromptManager, PromptStrategy
 from src.translation.tokenizer.kaithi_tokenizer import KaithiTokenizer, TokenizerConfig
 
+if TYPE_CHECKING:
+    from src.api.services.ocr_service import OCRService
+
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ImageTranslationResult:
+    """Result of the image → OCR → translation pipeline."""
+
+    ocr_text: str
+    translated_text: str
 
 
 class TranslationService:
@@ -27,6 +46,7 @@ class TranslationService:
         tokenizer: A loaded :class:`~src.translation.tokenizer.kaithi_tokenizer.KaithiTokenizer`.
         prompt_manager: A :class:`~src.translation.prompts.prompt_manager.PromptManager`.
         translator: A loaded :class:`~src.translation.model.llama_translator.LlamaTranslator`.
+        ocr_service: OCR service used by :meth:`translate_image`.
     """
 
     def __init__(
@@ -34,11 +54,12 @@ class TranslationService:
         tokenizer: KaithiTokenizer | None = None,
         prompt_manager: PromptManager | None = None,
         translator: LlamaTranslator | None = None,
+        ocr_service: OCRService | None = None,
     ) -> None:
         self._tokenizer = tokenizer or self._build_default_tokenizer()
         self._prompt_manager = prompt_manager or PromptManager()
         self._translator = translator or self._build_default_translator()
-        self._ready: bool = True
+        self._ocr = ocr_service
         logger.info("TranslationService initialised.")
 
     # ------------------------------------------------------------------
@@ -91,16 +112,87 @@ class TranslationService:
 
         self._validate_text(kaithi_text)
         self._apply_overrides(max_tokens=max_tokens, temperature=temperature)
-        prompt = self._build_prompt(kaithi_text, strategy)
-        hindi_text = self._run_translator(prompt)
+        hindi_text = self._run_translator(kaithi_text)
 
         logger.info("translate() complete (output_chars=%d)", len(hindi_text))
         return hindi_text
 
+    async def translate_image(
+        self,
+        file: UploadFile,
+        strategy: PromptStrategy = PromptStrategy.ZERO_SHOT,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> ImageTranslationResult:
+        """Run the full image → OCR → Llama → Hindi pipeline.
+
+        Pipeline::
+
+            UploadFile
+              ↓  OCRService.extract_text()
+            Kaithi text
+              ↓  LlamaTranslator.translate()
+            Hindi text
+
+        Args:
+            file: Multipart image upload from the HTTP request.
+            strategy: Prompt strategy forwarded to the text translation stage.
+            max_tokens: Optional max-tokens override for the translator.
+            temperature: Optional temperature override for the translator.
+
+        Returns:
+            :class:`ImageTranslationResult` with OCR and translation outputs.
+
+        Raises:
+            RuntimeError: If OCR service is not configured or a stage fails.
+            ValueError: If validation fails or OCR returns empty text.
+        """
+        if self._ocr is None:
+            raise RuntimeError(
+                "OCR service is not configured. "
+                "TranslationService requires an OCRService for translate_image()."
+            )
+
+        logger.info(
+            "translate_image() called (filename='%s', strategy='%s')",
+            file.filename,
+            strategy.value,
+        )
+
+        try:
+            kaithi_text = await self._ocr.extract_text(file)
+        except (ValueError, RuntimeError):
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"OCR stage failed unexpectedly: {exc}") from exc
+
+        if not kaithi_text.strip():
+            raise ValueError(
+                "OCR did not extract any text from the image. "
+                "Try a clearer Kaithi manuscript image."
+            )
+
+        hindi_text = self.translate(
+            kaithi_text,
+            strategy=strategy,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+
+        logger.info(
+            "translate_image() complete (ocr_chars=%d, translation_chars=%d)",
+            len(kaithi_text),
+            len(hindi_text),
+        )
+        return ImageTranslationResult(
+            ocr_text=kaithi_text,
+            translated_text=hindi_text,
+        )
+
     @property
     def is_ready(self) -> bool:
-        """``True`` when the service is initialised and healthy."""
-        return self._ready
+        """``True`` when the Llama translator is loaded and ready."""
+        return self._translator.is_ready
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -162,11 +254,11 @@ class TranslationService:
         except Exception as exc:
             raise RuntimeError(f"PromptManager raised an unexpected error: {exc}") from exc
 
-    def _run_translator(self, prompt: str) -> str:
-        """Pass the rendered prompt to the LlamaTranslator.
+    def _run_translator(self, kaithi_text: str) -> str:
+        """Pass Kaithi OCR text to the LlamaTranslator.
 
         Args:
-            prompt: Fully rendered prompt string.
+            kaithi_text: Validated Kaithi source text from OCR or user input.
 
         Returns:
             Hindi translation string.
@@ -175,7 +267,7 @@ class TranslationService:
             RuntimeError: If the translator raises an unexpected error.
         """
         try:
-            return self._translator.translate(prompt)
+            return self._translator.translate(kaithi_text)
         except (ValueError, RuntimeError):
             raise
         except Exception as exc:
@@ -203,9 +295,10 @@ class TranslationService:
         Returns:
             A LlamaTranslator instance ready for inference.
         """
+        model_config, inference_config = load_translation_configs()
         translator = LlamaTranslator(
-            model_config=ModelConfig(),
-            inference_config=InferenceConfig(),
+            model_config=model_config,
+            inference_config=inference_config,
         )
         translator.load()
         return translator

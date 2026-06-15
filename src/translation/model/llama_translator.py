@@ -1,20 +1,39 @@
 """Llama-based Kaithi-to-Hindi translation wrapper.
 
 This module defines :class:`LlamaTranslator`, a production-ready interface
-around a future fine-tuned Llama model.  All model-specific logic is isolated
-here so the rest of the codebase depends only on the stable public API:
+around Hugging Face causal-LM checkpoints (TinyLlama today; Llama 3.x and
+fine-tuned Kaithi models later).  All model-specific logic is isolated here
+so the rest of the codebase depends only on the stable public API:
 ``load()``, ``translate()``, and ``configure()``.
 
-Replacing the underlying model (e.g. Llama 2 → Llama 3, different quantisation,
-remote inference endpoint) requires changes only inside this file.
+Architecture::
+
+    LlamaTranslator
+          |
+          v
+    HuggingFace AutoModelForCausalLM + AutoTokenizer
+          |
+          v
+    Future extensions:
+      - LoRA adapter (PeftModel)
+      - 4-bit / 8-bit quantisation (bitsandbytes)
+      - Fine-tuned Kaithi checkpoint swap
 """
 
+from __future__ import annotations
+
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
 logger = logging.getLogger(__name__)
+
+DEFAULT_MODEL_NAME: str = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
 
 
 # ---------------------------------------------------------------------------
@@ -36,7 +55,7 @@ class InferenceConfig:
         top_k: Top-k sampling cutoff (0 = disabled).
         repetition_penalty: Penalty applied to already-seen tokens.
         do_sample: Whether to use sampling; ``False`` uses greedy decoding.
-        device: Target device string, e.g. ``"cpu"``, ``"cuda"``, ``"mps"``.
+        device: Target device string — ``cpu``, ``cuda``, ``mps``, or ``auto``.
     """
 
     max_new_tokens: int = 256
@@ -45,7 +64,7 @@ class InferenceConfig:
     top_k: int = 50
     repetition_penalty: float = 1.1
     do_sample: bool = True
-    device: str = "cpu"
+    device: str = "auto"
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -68,6 +87,14 @@ class ModelConfig:
     load_in_8bit: bool = False
     load_in_4bit: bool = False
 
+    def resolved_model_name(self) -> str:
+        """Return the effective model identifier, falling back to the default."""
+        return (
+            self.model_name_or_path.strip()
+            or os.getenv("TRANSLATION_MODEL_NAME_OR_PATH", "").strip()
+            or DEFAULT_MODEL_NAME
+        )
+
 
 # ---------------------------------------------------------------------------
 # Translator
@@ -79,9 +106,12 @@ class LlamaTranslator:
 
     Usage::
 
+        from src.translation.config.loader import load_translation_configs
+
+        model_cfg, infer_cfg = load_translation_configs()
         translator = LlamaTranslator(
-            model_config=ModelConfig(model_name_or_path="meta-llama/Llama-3-8B"),
-            inference_config=InferenceConfig(max_new_tokens=512, device="cuda"),
+            model_config=model_cfg,
+            inference_config=infer_cfg,
         )
         translator.load()
         hindi_text = translator.translate("𑂍𑂶𑂟𑂲 𑂧𑂶𑂩𑂅𑂶")
@@ -89,6 +119,10 @@ class LlamaTranslator:
     The class is intentionally stateful so that the expensive model-load
     happens once and ``translate()`` can be called repeatedly.
     """
+
+    _PROMPT_TEMPLATE: str = (
+        "Translate the following Kaithi text into Hindi:\n\n{text}\n\nHindi:"
+    )
 
     def __init__(
         self,
@@ -99,22 +133,20 @@ class LlamaTranslator:
 
         Args:
             model_config: Model/tokenizer paths and quantisation settings.
-                Defaults to an empty :class:`ModelConfig`.
             inference_config: Generation hyper-parameters.
-                Defaults to :class:`InferenceConfig` defaults.
         """
         self.model_config = model_config or ModelConfig()
         self.inference_config = inference_config or InferenceConfig()
 
-        # Internal placeholders — populated by load()
-        self._model: Any = None
-        self._tokenizer: Any = None
+        self._model: AutoModelForCausalLM | None = None
+        self._tokenizer: AutoTokenizer | None = None
+        self._device: torch.device = torch.device("cpu")
         self._adapter_loaded: bool = False
         self._is_ready: bool = False
 
         logger.debug(
             "LlamaTranslator created (model_path='%s', device='%s')",
-            self.model_config.model_name_or_path,
+            self.model_config.resolved_model_name(),
             self.inference_config.device,
         )
 
@@ -125,91 +157,123 @@ class LlamaTranslator:
     def load(self) -> None:
         """Load tokenizer, model weights, and optional LoRA adapter.
 
-        Calls :meth:`_load_tokenizer`, :meth:`_load_model`, and, when an
-        ``adapter_path`` is set in :attr:`model_config`, :meth:`load_adapter`.
-        Sets :attr:`_is_ready` to ``True`` on success.
+        Idempotent — subsequent calls are no-ops once the model is ready.
 
         Raises:
             RuntimeError: If model loading fails for any reason.
         """
-        logger.info(
-            "Loading LlamaTranslator (model='%s')",
-            self.model_config.model_name_or_path,
-        )
+        if self._is_ready:
+            logger.debug("load() called but model already ready — skipping.")
+            return
+
+        model_name = self.model_config.resolved_model_name()
+        logger.info("Loading LlamaTranslator (model='%s')", model_name)
+
         try:
+            self._device = self._resolve_device(self.inference_config.device)
+            self.inference_config.device = str(self._device)
             self._load_tokenizer()
             self._load_model()
             if self.model_config.adapter_path:
                 self.load_adapter(self.model_config.adapter_path)
+            self._model.eval()
             self._is_ready = True
         except Exception as exc:
             self._is_ready = False
+            self._model = None
+            self._tokenizer = None
             raise RuntimeError(f"LlamaTranslator failed to load: {exc}") from exc
 
-        logger.info("LlamaTranslator ready")
+        logger.info(
+            "LlamaTranslator ready (model='%s', device='%s')",
+            model_name,
+            self._device,
+        )
 
     def _load_tokenizer(self) -> None:
-        """Initialise the tokenizer from disk or HuggingFace Hub.
-
-        Placeholder — replace with::
-
-            from transformers import AutoTokenizer
-            source = (
-                self.model_config.tokenizer_name_or_path
-                or self.model_config.model_name_or_path
-            )
-            self._tokenizer = AutoTokenizer.from_pretrained(source)
-        """
+        """Initialise the tokenizer from disk or HuggingFace Hub."""
         tokenizer_source = (
             self.model_config.tokenizer_name_or_path
-            or self.model_config.model_name_or_path
+            or self.model_config.resolved_model_name()
         )
         logger.debug("Loading tokenizer from '%s'", tokenizer_source)
-        # TODO: self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_source)
-        self._tokenizer = None  # placeholder
+
+        try:
+            self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_source)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to load tokenizer from '{tokenizer_source}': {exc}"
+            ) from exc
+
+        if self._tokenizer.pad_token is None:
+            self._tokenizer.pad_token = self._tokenizer.eos_token
 
     def _load_model(self) -> None:
-        """Load Llama model weights with optional quantisation.
-
-        Placeholder — replace with::
-
-            from transformers import AutoModelForCausalLM
-            self._model = AutoModelForCausalLM.from_pretrained(
-                self.model_config.model_name_or_path,
-                load_in_8bit=self.model_config.load_in_8bit,
-                load_in_4bit=self.model_config.load_in_4bit,
-                device_map=self.inference_config.device,
-            )
-        """
+        """Load Llama model weights with optional quantisation."""
+        model_name = self.model_config.resolved_model_name()
         logger.debug(
             "Loading model weights from '%s' (8bit=%s, 4bit=%s)",
-            self.model_config.model_name_or_path,
+            model_name,
             self.model_config.load_in_8bit,
             self.model_config.load_in_4bit,
         )
-        # TODO: self._model = AutoModelForCausalLM.from_pretrained(...)
-        self._model = None  # placeholder
+
+        load_kwargs: dict[str, Any] = {}
+
+        if self.model_config.load_in_4bit or self.model_config.load_in_8bit:
+            try:
+                from transformers import BitsAndBytesConfig
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Quantisation requested but transformers BitsAndBytesConfig "
+                    "is unavailable. Install bitsandbytes for 4-bit/8-bit loading."
+                ) from exc
+
+            if self.model_config.load_in_4bit:
+                load_kwargs["quantization_config"] = BitsAndBytesConfig(
+                    load_in_4bit=True,
+                )
+            else:
+                load_kwargs["quantization_config"] = BitsAndBytesConfig(
+                    load_in_8bit=True,
+                )
+            load_kwargs["device_map"] = "auto"
+        else:
+            dtype = self._select_dtype(self._device)
+            load_kwargs["torch_dtype"] = dtype
+
+        try:
+            self._model = AutoModelForCausalLM.from_pretrained(
+                model_name,
+                **load_kwargs,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to load model from '{model_name}': {exc}"
+            ) from exc
+
+        if not (self.model_config.load_in_4bit or self.model_config.load_in_8bit):
+            try:
+                self._model.to(self._device)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to move model to %s (%s); falling back to CPU.",
+                    self._device,
+                    exc,
+                )
+                self._device = torch.device("cpu")
+                self.inference_config.device = "cpu"
+                self._model.to(self._device)
 
     def load_adapter(self, adapter_path: str | Path) -> None:
         """Merge a LoRA adapter checkpoint into the loaded base model.
 
-        Must be called after :meth:`load` (or ``_load_model``).  Safe to call
-        again to hot-swap adapters during the same process lifetime.
-
         Args:
-            adapter_path: Path to the directory containing the LoRA adapter
-                files (``adapter_config.json``, ``adapter_model.bin``, etc.).
+            adapter_path: Directory containing LoRA adapter files.
 
         Raises:
             RuntimeError: If the base model has not been loaded yet, or if
                 adapter loading fails.
-
-        Placeholder — replace body with::
-
-            from peft import PeftModel
-            self._model = PeftModel.from_pretrained(
-                self._model, str(adapter_path)
-            )
         """
         path = Path(adapter_path)
         if self._model is None:
@@ -219,9 +283,16 @@ class LlamaTranslator:
             )
 
         logger.info("Loading LoRA adapter from '%s'", path)
-        # TODO: from peft import PeftModel
-        # TODO: self._model = PeftModel.from_pretrained(self._model, str(path))
-        self._adapter_loaded = True
+        try:
+            from peft import PeftModel
+
+            self._model = PeftModel.from_pretrained(self._model, str(path))
+            self._adapter_loaded = True
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to load LoRA adapter from '{path}': {exc}"
+            ) from exc
+
         logger.info("LoRA adapter loaded from '%s'", path)
 
     # ------------------------------------------------------------------
@@ -229,21 +300,22 @@ class LlamaTranslator:
     # ------------------------------------------------------------------
 
     def translate(self, text: str) -> str:
-        """Translate a Kaithi input string to Hindi.
+        """Translate Kaithi OCR text into Hindi.
 
         Args:
-            text: Source text in Kaithi script to be translated.
+            text: Source text in Kaithi script (typically OCR output).
 
         Returns:
-            Translated Hindi string.
+            Clean Hindi translation string.
 
         Raises:
             RuntimeError: If the model has not been loaded via :meth:`load`.
             ValueError: If *text* is empty or whitespace-only.
-
-        Placeholder — replace ``_generate`` body with real inference logic.
         """
         self._assert_ready()
+
+        if text is None or not isinstance(text, str):
+            raise ValueError("Input text must be a non-empty string.")
 
         text = text.strip()
         if not text:
@@ -258,78 +330,137 @@ class LlamaTranslator:
     def _build_prompt(self, text: str) -> str:
         """Format the translation prompt sent to the model.
 
-        Centralised here so the prompt template can be changed independently
-        of the generation logic.
-
-        Args:
-            text: Raw Kaithi source text.
-
-        Returns:
-            Fully-formed prompt string.
+        Uses the project-standard template and, for chat-tuned checkpoints,
+        wraps it with ``apply_chat_template`` when available.
         """
-        # TODO: Adapt to the instruction format expected by the fine-tuned model.
-        return (
-            f"### Instruction:\nTranslate the following Kaithi script text to Hindi.\n\n"
-            f"### Input:\n{text}\n\n"
-            f"### Response:\n"
-        )
+        user_content = self._PROMPT_TEMPLATE.format(text=text)
+
+        if self._tokenizer is not None and getattr(self._tokenizer, "chat_template", None):
+            messages = [{"role": "user", "content": user_content}]
+            return self._tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+
+        return user_content
 
     def _generate(self, prompt: str) -> str:
-        """Run model inference and decode the output tokens.
+        """Run model inference and decode only the newly generated tokens."""
+        assert self._model is not None
+        assert self._tokenizer is not None
 
-        Args:
-            prompt: Formatted prompt string produced by :meth:`_build_prompt`.
+        logger.debug("_generate() called (prompt length=%d chars)", len(prompt))
 
-        Returns:
-            Decoded model output as a plain string.
-
-        Raises:
-            RuntimeError: If inference fails.
-
-        Placeholder — replace with::
-
-            inputs = self._tokenizer(prompt, return_tensors="pt").to(
-                self.inference_config.device
+        try:
+            inputs = self._tokenizer(
+                prompt,
+                return_tensors="pt",
+                truncation=True,
             )
+        except Exception as exc:
+            raise RuntimeError(f"Tokenization failed: {exc}") from exc
+
+        input_ids = inputs["input_ids"].to(self._device)
+        attention_mask = inputs.get("attention_mask")
+        if attention_mask is not None:
+            attention_mask = attention_mask.to(self._device)
+
+        input_length = input_ids.shape[-1]
+        gen_kwargs = self._build_generation_kwargs()
+
+        try:
             with torch.no_grad():
                 output_ids = self._model.generate(
-                    **inputs,
-                    max_new_tokens=self.inference_config.max_new_tokens,
-                    temperature=self.inference_config.temperature,
-                    top_p=self.inference_config.top_p,
-                    top_k=self.inference_config.top_k,
-                    repetition_penalty=self.inference_config.repetition_penalty,
-                    do_sample=self.inference_config.do_sample,
+                    input_ids,
+                    attention_mask=attention_mask,
+                    **gen_kwargs,
                 )
-            return self._tokenizer.decode(
-                output_ids[0][inputs["input_ids"].shape[-1]:],
-                skip_special_tokens=True,
-            )
-        """
-        logger.debug("_generate() called (prompt length=%d chars)", len(prompt))
-        # TODO: replace with real inference — see docstring above
-        raise NotImplementedError(
-            "_generate() is not yet implemented. "
-            "Plug in the Llama inference logic described in the docstring."
+        except Exception as exc:
+            raise RuntimeError(f"model.generate() failed: {exc}") from exc
+
+        new_token_ids = output_ids[0][input_length:]
+        decoded = self._tokenizer.decode(
+            new_token_ids,
+            skip_special_tokens=True,
         )
+        return self._clean_decoded_output(decoded)
+
+    def _build_generation_kwargs(self) -> dict[str, Any]:
+        """Build safe ``generate`` kwargs from :attr:`inference_config`."""
+        assert self._tokenizer is not None
+
+        kwargs: dict[str, Any] = {
+            "max_new_tokens": max(1, self.inference_config.max_new_tokens),
+            "pad_token_id": self._tokenizer.pad_token_id,
+            "eos_token_id": self._tokenizer.eos_token_id,
+            "repetition_penalty": self.inference_config.repetition_penalty,
+        }
+
+        if self.inference_config.do_sample:
+            kwargs.update(
+                do_sample=True,
+                temperature=max(0.01, self.inference_config.temperature),
+                top_p=min(max(self.inference_config.top_p, 0.0), 1.0),
+                top_k=max(0, self.inference_config.top_k),
+            )
+        else:
+            kwargs["do_sample"] = False
+
+        kwargs.update(self.inference_config.extra)
+        return kwargs
+
+    @staticmethod
+    def _clean_decoded_output(text: str) -> str:
+        """Strip whitespace and common chat-model artefacts from output."""
+        cleaned = text.strip()
+        for marker in ("<|assistant|>", "</s>", "<s>"):
+            cleaned = cleaned.replace(marker, "")
+        return cleaned.strip()
+
+    @staticmethod
+    def _resolve_device(requested: str) -> torch.device:
+        """Resolve the inference device with graceful CPU fallback."""
+        normalized = (requested or "auto").strip().lower()
+
+        if normalized == "auto":
+            if torch.cuda.is_available():
+                return torch.device("cuda")
+            if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                return torch.device("mps")
+            return torch.device("cpu")
+
+        if normalized == "cuda":
+            if torch.cuda.is_available():
+                return torch.device("cuda")
+            logger.warning("CUDA requested but unavailable; using CPU.")
+            return torch.device("cpu")
+
+        if normalized == "mps":
+            if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                return torch.device("mps")
+            logger.warning("MPS requested but unavailable; using CPU.")
+            return torch.device("cpu")
+
+        if normalized == "cpu":
+            return torch.device("cpu")
+
+        logger.warning("Unknown device '%s'; defaulting to CPU.", requested)
+        return torch.device("cpu")
+
+    @staticmethod
+    def _select_dtype(device: torch.device) -> torch.dtype:
+        """Pick a reasonable floating-point dtype for the target device."""
+        if device.type in {"cuda", "mps"}:
+            return torch.float16
+        return torch.float32
 
     # ------------------------------------------------------------------
     # Configuration management
     # ------------------------------------------------------------------
 
     def configure(self, **kwargs: Any) -> None:
-        """Update inference hyper-parameters at runtime without reloading.
-
-        Accepts any field name defined on :class:`InferenceConfig`.  Unknown
-        keys are stored in ``InferenceConfig.extra`` for forward-compatibility.
-
-        Args:
-            **kwargs: Hyper-parameter names and their new values.
-
-        Example::
-
-            translator.configure(temperature=0.3, max_new_tokens=512)
-        """
+        """Update inference hyper-parameters at runtime without reloading."""
         known_fields = InferenceConfig.__dataclass_fields__
         for key, value in kwargs.items():
             if key in known_fields:
@@ -342,17 +473,11 @@ class LlamaTranslator:
                 )
 
     def get_config(self) -> dict[str, Any]:
-        """Return a snapshot of the current inference configuration.
-
-        Returns:
-            Dictionary of all :class:`InferenceConfig` fields and their values.
-        """
-        cfg = {
+        """Return a snapshot of the current inference configuration."""
+        return {
             k: getattr(self.inference_config, k)
             for k in InferenceConfig.__dataclass_fields__
         }
-        logger.debug("get_config() → %s", cfg)
-        return cfg
 
     # ------------------------------------------------------------------
     # Status helpers
@@ -368,13 +493,12 @@ class LlamaTranslator:
         """``True`` if a LoRA adapter is currently attached to the model."""
         return self._adapter_loaded
 
-    def _assert_ready(self) -> None:
-        """Raise :exc:`RuntimeError` if the model is not yet loaded.
+    @property
+    def device(self) -> torch.device:
+        """The torch device used for inference."""
+        return self._device
 
-        Args: none
-        Raises:
-            RuntimeError: When :attr:`is_ready` is ``False``.
-        """
+    def _assert_ready(self) -> None:
         if not self._is_ready:
             raise RuntimeError(
                 "LlamaTranslator is not ready. Call load() before translate()."
@@ -383,8 +507,8 @@ class LlamaTranslator:
     def __repr__(self) -> str:
         return (
             f"LlamaTranslator("
-            f"model='{self.model_config.model_name_or_path}', "
+            f"model='{self.model_config.resolved_model_name()}', "
             f"adapter='{self.model_config.adapter_path}', "
             f"ready={self._is_ready}, "
-            f"device='{self.inference_config.device}')"
+            f"device='{self._device}')"
         )

@@ -13,9 +13,11 @@ interface DatasetFiltersProps {
 
 const filters: { value: DatasetStatusFilter; label: string }[] = [
   { value: "all", label: "All" },
-  { value: "pending", label: "Pending" },
-  { value: "approved", label: "Approved" },
-  { value: "rejected", label: "Rejected" },
+  { value: "UPLOADED", label: "Uploaded" },
+  { value: "PROCESSING", label: "Processing" },
+  { value: "READY_FOR_TRAINING", label: "Training Ready" },
+  { value: "FAILED", label: "Failed" },
+  { value: "USED_FOR_TRAINING", label: "Used" },
 ];
 
 export function DatasetFilters({
@@ -30,7 +32,7 @@ export function DatasetFilters({
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
         <input
           type="search"
-          placeholder="Search by translation or status..."
+          placeholder="Search by filename or status..."
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
           className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-10 pr-3 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-indigo-400"

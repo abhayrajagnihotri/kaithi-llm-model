@@ -1,6 +1,41 @@
-venv/
+# Documentation files
+*.md
+
+# Python
 __pycache__/
 *.pyc
-*.dylib
+*.pyo
+*.pyd
+
+# Virtual environment
+venv/
+env/
+.venv/
+
+# Environment variables
 .env
-models/
+.env.*
+
+# Model files
+*.bin
+*.pt
+*.pth
+*.safetensors
+
+# Logs
+*.log
+
+# Database
+*.sqlite
+*.db
+
+# Uploads / storage
+uploads/
+data/raw/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store

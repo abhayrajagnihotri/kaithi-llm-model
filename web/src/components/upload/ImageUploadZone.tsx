@@ -15,12 +15,18 @@ interface ImageUploadZoneProps {
   previewUrl?: string;
   onFileSelect: (file: File | undefined) => void;
   onError: (message: string) => void;
+  maxSizeBytes?: number;
+  sizeHint?: string;
+  showStorageHint?: boolean;
 }
 
 export function ImageUploadZone({
   previewUrl,
   onFileSelect,
   onError,
+  maxSizeBytes = MAX_IMAGE_SIZE_BYTES,
+  sizeHint,
+  showStorageHint = true,
 }: ImageUploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [localPreview, setLocalPreview] = useState<string>();
@@ -45,8 +51,10 @@ export function ImageUploadZone({
         return;
       }
 
-      if (file.size > MAX_IMAGE_SIZE_BYTES) {
-        onError("Image must be smaller than 5 MB.");
+      if (file.size > maxSizeBytes) {
+        onError(
+          `Image must be smaller than ${Math.round(maxSizeBytes / (1024 * 1024))} MB.`,
+        );
         return;
       }
 
@@ -58,7 +66,7 @@ export function ImageUploadZone({
       setLocalPreview(objectUrl);
       onFileSelect(file);
     },
-    [localPreview, onError, onFileSelect],
+    [localPreview, maxSizeBytes, onError, onFileSelect],
   );
 
   const handleDrop = (event: React.DragEvent) => {
@@ -118,18 +126,18 @@ export function ImageUploadZone({
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
           className={cn(
-            "flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 transition",
+            "flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 transition-all duration-200",
             isDragging
-              ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/30"
-              : "border-slate-300 bg-slate-50 hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-slate-600 dark:bg-slate-800/50 dark:hover:border-indigo-500",
+              ? "scale-[1.01] border-indigo-500 bg-gradient-to-br from-indigo-50 to-violet-50 shadow-lg shadow-indigo-500/10 dark:from-indigo-950/40 dark:to-violet-950/30"
+              : "border-slate-300 bg-slate-50/80 hover:border-indigo-400 hover:bg-indigo-50/50 hover:shadow-md dark:border-slate-600 dark:bg-slate-800/50 dark:hover:border-indigo-500",
           )}
         >
-          <Upload className="mb-3 h-8 w-8 text-slate-400" />
+          <Upload className={cn("mb-3 h-8 w-8 transition", isDragging ? "text-indigo-500 animate-float" : "text-slate-400")} />
           <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
             Drag & drop or click to upload
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            JPG, JPEG, PNG, WEBP — max 5 MB
+            {sizeHint ?? "JPG, JPEG, PNG, WEBP — max 5 MB"}
           </p>
           <input
             type="file"
@@ -140,7 +148,7 @@ export function ImageUploadZone({
         </label>
       )}
 
-      {!displayPreview ? (
+      {!displayPreview && showStorageHint ? (
         <p className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
           <ImageIcon className="h-3 w-3" />
           Saved to /public/uploads/kaithi/ on submit

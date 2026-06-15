@@ -1,0 +1,177 @@
+# Production Docker Compose — DigitalOcean / VPS deployment
+
+version: "3.9"
+
+x-common-env: &common-env
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
+  REDIS_URL: redis://redis:6379/0
+  AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-spaces}
+  DO_SPACES_KEY: ${DO_SPACES_KEY:-}
+  DO_SPACES_SECRET: ${DO_SPACES_SECRET:-}
+  DO_SPACES_BUCKET: ${DO_SPACES_BUCKET:-kaithi-datasets}
+  DO_SPACES_REGION: ${DO_SPACES_REGION:-nyc3}
+  DO_SPACES_ENDPOINT: ${DO_SPACES_ENDPOINT:-https://nyc3.digitaloceanspaces.com}
+  TRAINING_ENABLED: ${TRAINING_ENABLED:-true}
+  TRAINING_SIMULATION: ${TRAINING_SIMULATION:-false}
+  INFERENCE_SIMULATION: ${INFERENCE_SIMULATION:-false}
+  MODEL_NAME: ${MODEL_NAME:-kaithi-hindi-llama}
+  CORS_ORIGINS: ${CORS_ORIGINS:-https://your-app.ondigitalocean.app}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: kaithi_ai
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/docker/Dockerfile.api
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      <<: *common-env
+      LOCAL_STORAGE_ROOT: /app/data/storage
+      TRAINING_OUTPUT_ROOT: /app/data/training
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - storage_data:/app/data/storage
+      - training_data:/app/data/training
+      - model_data:/app/data/models
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  model-server:
+    build:
+      context: ..
+      dockerfile: backend/docker/Dockerfile.model-server
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      <<: *common-env
+      INFERENCE_SIMULATION: ${INFERENCE_SIMULATION:-false}
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - model_data:/app/data/models
+      - training_data:/app/data/training
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  celery-worker:
+    build:
+      context: ..
+      dockerfile: backend/docker/Dockerfile.api
+    restart: unless-stopped
+    command: celery -A backend.workers.celery_app.celery_app worker --loglevel=info
+    env_file:
+      - ../.env
+    environment:
+      <<: *common-env
+    depends_on:
+      - backend
+      - redis
+      - postgres
+
+  celery-beat:
+    build:
+      context: ..
+      dockerfile: backend/docker/Dockerfile.api
+    restart: unless-stopped
+    command: celery -A backend.workers.celery_app.celery_app beat --loglevel=info
+    env_file:
+      - ../.env
+    environment:
+      <<: *common-env
+    depends_on:
+      - redis
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: backend/docker/Dockerfile.frontend
+    restart: unless-stopped
+    environment:
+      AI_API_URL: http://backend:8000
+      NEXT_PUBLIC_AI_API_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - backend
+      - frontend
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:
+  storage_data:
+  training_data:
+  model_data:
+  grafana_data:

@@ -7,8 +7,8 @@
 
 model:
   # HuggingFace model ID or local directory path.
-  # Replace with your fine-tuned checkpoint once available.
-  name_or_path: "meta-llama/Llama-3-8B-Instruct"
+  # Default: lightweight TinyLlama chat checkpoint for inference-only integration.
+  name_or_path: "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
 
   # Optional: path to a LoRA adapter checkpoint directory.
   # Leave empty ("") to skip adapter loading.
@@ -40,9 +40,9 @@ inference:
   # Whether to use sampling; false = greedy decoding.
   do_sample: true
 
-  # Target device: "cpu" | "cuda" | "mps"
-  # "mps" is recommended for Apple Silicon Macs.
-  device: "cpu"
+  # Target device: "auto" | "cpu" | "cuda" | "mps"
+  # "auto" picks CUDA → MPS → CPU.  "mps" is recommended for Apple Silicon Macs.
+  device: "auto"
 
 tokenizer:
   # Backend: "placeholder" | "huggingface" | "sentencepiece" | "bpe" | "wordpiece"

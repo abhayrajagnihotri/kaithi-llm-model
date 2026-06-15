@@ -8,7 +8,8 @@ import { AdminShell } from "@/components/layout/AdminShell";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/context/AuthContext";
-import { fetchDatasetStats, fetchUserCount } from "@/lib/api/client";
+import { fetchUserCount } from "@/lib/api/client";
+import { fetchDatasetStats } from "@/lib/api/dataset-client";
 import type { DatasetStats } from "@/types/dataset";
 
 export default function AdminPage() {
@@ -16,9 +17,11 @@ export default function AdminPage() {
   const [userCount, setUserCount] = useState(0);
   const [stats, setStats] = useState<DatasetStats>({
     total: 0,
-    pending: 0,
-    approved: 0,
-    rejected: 0,
+    uploaded: 0,
+    processing: 0,
+    ready: 0,
+    failed: 0,
+    usedForTraining: 0,
   });
 
   useEffect(() => {

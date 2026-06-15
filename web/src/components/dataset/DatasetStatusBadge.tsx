@@ -4,11 +4,21 @@ import { Badge } from "@/components/ui/badge";
 
 const statusVariant: Record<
   DatasetStatus,
-  "pending" | "approved" | "rejected"
+  "default" | "pending" | "approved" | "rejected" | "secondary"
 > = {
-  pending: "pending",
-  approved: "approved",
-  rejected: "rejected",
+  UPLOADED: "secondary",
+  PROCESSING: "pending",
+  READY_FOR_TRAINING: "approved",
+  FAILED: "rejected",
+  USED_FOR_TRAINING: "default",
+};
+
+const statusLabel: Record<DatasetStatus, string> = {
+  UPLOADED: "Uploaded",
+  PROCESSING: "Processing",
+  READY_FOR_TRAINING: "Training Ready",
+  FAILED: "Failed",
+  USED_FOR_TRAINING: "Used for Training",
 };
 
 interface DatasetStatusBadgeProps {
@@ -17,8 +27,8 @@ interface DatasetStatusBadgeProps {
 
 export function DatasetStatusBadge({ status }: DatasetStatusBadgeProps) {
   return (
-    <Badge variant={statusVariant[status]} className="capitalize">
-      {status}
+    <Badge variant={statusVariant[status]}>
+      {statusLabel[status]}
     </Badge>
   );
 }

@@ -143,7 +143,7 @@ export function SignupForm() {
         required
       />
 
-      <Button type="submit" className="w-full" loading={loading}>
+      <Button type="submit" className="w-full btn-glow" loading={loading}>
         Create account
       </Button>
 

@@ -8,20 +8,22 @@ import { DashboardShell } from "@/components/layout/DashboardShell";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/context/AuthContext";
-import { fetchDatasetStats } from "@/lib/api/client";
+import { fetchDatasetStats } from "@/lib/api/dataset-client";
 import type { DatasetStats } from "@/types/dataset";
 
 export default function DashboardPage() {
   const { user } = useAuth();
   const [stats, setStats] = useState<DatasetStats>({
     total: 0,
-    pending: 0,
-    approved: 0,
-    rejected: 0,
+    uploaded: 0,
+    processing: 0,
+    ready: 0,
+    failed: 0,
+    usedForTraining: 0,
   });
 
   useEffect(() => {
-    fetchDatasetStats("mine").then(setStats).catch(() => {
+    fetchDatasetStats().then(setStats).catch(() => {
       // Stats remain at zero on error.
     });
   }, []);
@@ -34,7 +36,21 @@ export default function DashboardPage() {
       <div className="space-y-8">
         <DatasetStatsCards stats={stats} />
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Card className="border-indigo-200/60 dark:border-indigo-500/20">
+            <CardHeader>
+              <CardTitle>AI Translate</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Upload a Kaithi image to run OCR and get an instant Hindi translation.
+              </p>
+              <Link href="/dashboard/translate">
+                <Button className="btn-glow">Try AI Translate</Button>
+              </Link>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>Contribute Data</CardTitle>
@@ -56,7 +72,7 @@ export default function DashboardPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <p className="text-sm text-slate-600 dark:text-slate-400">
-                View submission status — pending, approved, or rejected.
+                View automatic validation status and training-ready datasets.
               </p>
               <Link href="/dashboard/my-uploads">
                 <Button variant="secondary">View Uploads</Button>

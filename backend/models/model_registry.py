@@ -1,0 +1,46 @@
+"""Registered model versions after successful training."""
+
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import DateTime, Enum, Float, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.models.database import Base
+
+
+class ModelRegistryStatus(str, enum.Enum):
+    PRODUCTION = "PRODUCTION"
+    STAGING = "STAGING"
+    ARCHIVED = "ARCHIVED"
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
+
+
+class ModelRegistry(Base):
+    __tablename__ = "model_registry"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    model_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    version: Mapped[str] = mapped_column(String(64), nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    accuracy: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    training_job_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    evaluation_report_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[ModelRegistryStatus] = mapped_column(
+        Enum(ModelRegistryStatus, name="model_registry_status_enum", native_enum=True),
+        nullable=False,
+        default=ModelRegistryStatus.STAGING,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )

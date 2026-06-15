@@ -82,7 +82,7 @@ export function LoginForm() {
     <form onSubmit={handleSubmit} className="space-y-5" noValidate>
       {serverError ? <Alert message={serverError} /> : null}
 
-      <div className="rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3 text-sm text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300">
+      <div className="rounded-xl border border-indigo-200/60 bg-gradient-to-r from-indigo-50 to-violet-50 px-4 py-3 text-sm text-indigo-800 dark:border-indigo-800/60 dark:from-indigo-950/50 dark:to-violet-950/30 dark:text-indigo-300">
         Dev admin: <strong>admin@test.com</strong> / <strong>admin123</strong>
       </div>
 
@@ -110,7 +110,7 @@ export function LoginForm() {
         required
       />
 
-      <Button type="submit" className="w-full" loading={loading}>
+      <Button type="submit" className="w-full btn-glow" loading={loading}>
         Sign in
       </Button>
 

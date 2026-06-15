@@ -1,16 +1,34 @@
-import { NextRequest } from "next/server";
-
 import { apiSuccess, handleApiError } from "@/lib/api/errors";
+import { backendFetch } from "@/lib/api/backend-proxy";
 import { requireAuth } from "@/lib/auth/require-auth";
-import { getDatasetStatistics } from "@/services/dataset.service";
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const user = await requireAuth();
-    const scope = request.nextUrl.searchParams.get("scope");
-    const stats = await getDatasetStatistics(scope === "mine" ? user.id : undefined);
+    await requireAuth();
+    const response = await backendFetch("/api/datasets/statistics");
+    const data = await response.json();
 
-    return apiSuccess({ stats });
+    if (!response.ok) {
+      return handleApiError(new Error(data.error ?? "Failed to load statistics."));
+    }
+
+    return apiSuccess({
+      stats: {
+        total: data.total_uploaded,
+        uploaded: Math.max(
+          0,
+          data.total_uploaded -
+            data.processing -
+            data.ready_for_training -
+            data.failed -
+            data.used_for_training,
+        ),
+        processing: data.processing,
+        ready: data.ready_for_training,
+        failed: data.failed,
+        usedForTraining: data.used_for_training,
+      },
+    });
   } catch (error) {
     return handleApiError(error);
   }

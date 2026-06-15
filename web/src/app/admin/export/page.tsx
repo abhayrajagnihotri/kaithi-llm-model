@@ -17,7 +17,7 @@ const exportOptions = [
     description: "Array of { image, translation } objects — ideal for ML pipelines.",
     href: "/api/admin/export/json",
     icon: FileJson,
-    filename: "kaithi-approved-dataset.json",
+    filename: "kaithi-training-dataset.json",
   },
   {
     id: "jsonl",
@@ -25,7 +25,7 @@ const exportOptions = [
     description: "One JSON object per line — standard for LLM fine-tuning.",
     href: "/api/admin/export/jsonl",
     icon: FileText,
-    filename: "kaithi-approved-dataset.jsonl",
+    filename: "kaithi-training-dataset.jsonl",
   },
   {
     id: "csv",
@@ -33,7 +33,7 @@ const exportOptions = [
     description: "Spreadsheet-friendly format with image path and translation columns.",
     href: "/api/admin/export/csv",
     icon: FileSpreadsheet,
-    filename: "kaithi-approved-dataset.csv",
+    filename: "kaithi-training-dataset.csv",
   },
 ] as const;
 
@@ -99,22 +99,22 @@ export default function AdminExportPage() {
 
   const statCards = [
     {
-      label: "Total Approved Records",
-      value: stats?.totalApproved ?? 0,
+      label: "Training-Ready Records",
+      value: stats?.totalReady ?? 0,
       icon: FileJson,
       color: "text-indigo-600 dark:text-indigo-400",
       bg: "bg-indigo-50 dark:bg-indigo-950/30",
     },
     {
-      label: "Total Images",
+      label: "Image Files",
       value: stats?.totalImages ?? 0,
       icon: ImageIcon,
       color: "text-emerald-600 dark:text-emerald-400",
       bg: "bg-emerald-50 dark:bg-emerald-950/30",
     },
     {
-      label: "Total Translations",
-      value: stats?.totalTranslations ?? 0,
+      label: "Text Files",
+      value: stats?.totalTextFiles ?? 0,
       icon: FileText,
       color: "text-amber-600 dark:text-amber-400",
       bg: "bg-amber-50 dark:bg-amber-950/30",
@@ -124,7 +124,7 @@ export default function AdminExportPage() {
   return (
     <AdminShell
       title="Export Training Data"
-      description="Download approved Kaithi → Hindi datasets for OCR and LLM training."
+      description="Download validated Kaithi datasets that passed automatic processing."
     >
       <div className="space-y-8">
         <div className="grid gap-4 sm:grid-cols-3">
@@ -145,14 +145,14 @@ export default function AdminExportPage() {
           ))}
         </div>
 
-        {(stats?.totalApproved ?? 0) === 0 ? (
+        {(stats?.totalReady ?? 0) === 0 ? (
           <Card className="border-dashed">
             <CardContent className="py-12 text-center">
               <p className="text-lg font-medium text-slate-900 dark:text-white">
-                No approved datasets yet
+                No training-ready datasets yet
               </p>
               <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                Approve submissions from All Uploads before exporting training data.
+                Datasets are promoted automatically after upload validation completes.
               </p>
             </CardContent>
           </Card>
@@ -199,8 +199,11 @@ export default function AdminExportPage() {
               <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
 {`[
   {
-    "image": "/uploads/kaithi/abc123.png",
-    "translation": "मेरा नाम राम है"
+    "fileUrl": "https://.../training-ready/abc.jsonl",
+    "fileName": "manuscript.png",
+    "language": "kaithi",
+    "validationScore": 0.95,
+    "status": "READY_FOR_TRAINING"
   }
 ]`}
               </pre>
@@ -208,7 +211,7 @@ export default function AdminExportPage() {
             <div>
               <p className="font-medium text-slate-900 dark:text-white">JSONL</p>
               <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
-{`{"image":"/uploads/kaithi/abc123.png","translation":"मेरा नाम राम है"}`}
+{`{"fileUrl":"https://.../training-ready/abc.jsonl","fileName":"manuscript.png","language":"kaithi","validationScore":0.95,"status":"READY_FOR_TRAINING"}`}
               </pre>
             </div>
           </CardContent>

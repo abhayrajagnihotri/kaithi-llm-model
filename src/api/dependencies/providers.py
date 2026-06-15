@@ -46,7 +46,9 @@ def _get_or_create_translation() -> TranslationService:
     global _translation_service
     if _translation_service is None:
         logger.info("Creating TranslationService singleton.")
-        _translation_service = TranslationService()
+        _translation_service = TranslationService(
+            ocr_service=_get_or_create_ocr(),
+        )
     return _translation_service
 
 

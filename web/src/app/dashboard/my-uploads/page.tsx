@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ImageIcon } from "lucide-react";
+import { FileText, ImageIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { DatasetFilters } from "@/components/dataset/DatasetFilters";
@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/table";
 import { useAuth } from "@/context/AuthContext";
 import { usePagination } from "@/hooks/usePagination";
-import { fetchUserDatasets } from "@/lib/api/client";
+import { fetchUserDatasets } from "@/lib/api/dataset-client";
 import { DATASET_PAGE_SIZE } from "@/lib/dataset-constants";
 import { formatDate } from "@/lib/utils";
 import type { DatasetEntry, DatasetStatusFilter } from "@/types/dataset";
@@ -41,11 +41,15 @@ function filterDatasets(
 
     const matchesSearch =
       !query ||
-      dataset.hindiTranslation.toLowerCase().includes(query) ||
+      dataset.fileName.toLowerCase().includes(query) ||
       dataset.status.toLowerCase().includes(query);
 
     return matchesStatus && matchesSearch;
   });
+}
+
+function isImageType(fileType: string): boolean {
+  return fileType.startsWith("image/");
 }
 
 export default function MyUploadsPage() {
@@ -87,7 +91,7 @@ export default function MyUploadsPage() {
   return (
     <DashboardShell
       title="My Uploads"
-      description="Track the status of your contributed datasets."
+      description="Track automatic validation and training-ready status for your datasets."
     >
       <div className="space-y-6">
         <DatasetFilters
@@ -111,34 +115,38 @@ export default function MyUploadsPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Thumbnail</TableHead>
-                    <TableHead>Translation</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>File</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Upload Date</TableHead>
+                    <TableHead>Score</TableHead>
+                    <TableHead>Uploaded</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {paginatedItems.map((dataset) => (
                     <TableRow key={dataset.id}>
                       <TableCell>
-                        {dataset.kaithiImage ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={dataset.kaithiImage}
-                            alt="Kaithi thumbnail"
-                            className="h-12 w-12 rounded-lg border border-slate-200 object-cover dark:border-slate-700"
-                          />
-                        ) : (
-                          <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800">
-                            <ImageIcon className="h-5 w-5 text-slate-400" />
-                          </div>
-                        )}
+                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800">
+                          {isImageType(dataset.fileType) ? (
+                            <ImageIcon className="h-5 w-5 text-indigo-500" />
+                          ) : (
+                            <FileText className="h-5 w-5 text-violet-500" />
+                          )}
+                        </div>
                       </TableCell>
-                      <TableCell className="max-w-xs truncate">
-                        {dataset.hindiTranslation}
+                      <TableCell className="max-w-xs">
+                        <p className="truncate font-medium">{dataset.fileName}</p>
+                        {dataset.errorMessage ? (
+                          <p className="truncate text-xs text-red-500">{dataset.errorMessage}</p>
+                        ) : null}
                       </TableCell>
                       <TableCell>
                         <DatasetStatusBadge status={dataset.status} />
+                      </TableCell>
+                      <TableCell className="text-sm text-slate-500 dark:text-slate-400">
+                        {dataset.validationScore != null
+                          ? dataset.validationScore.toFixed(2)
+                          : "—"}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                         {formatDate(dataset.createdAt)}

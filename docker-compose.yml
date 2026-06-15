@@ -1,0 +1,99 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: kaithi_ai
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_BACKEND: local
+      LOCAL_STORAGE_ROOT: /app/data/storage
+      TRAINING_OUTPUT_ROOT: /app/data/training
+      TRAINING_SIMULATION: "true"
+      TRAINING_THRESHOLD: 50000
+      MIN_VALIDATION_SCORE: 85
+      TRAINING_ENABLED: "true"
+      MODEL_NAME: kaithi-hindi-llama
+      DO_SPACES_KEY: ""
+      DO_SPACES_SECRET: ""
+      DO_SPACES_BUCKET: kaithi-datasets
+      DO_SPACES_REGION: nyc3
+      DO_SPACES_ENDPOINT: https://nyc3.digitaloceanspaces.com
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./data/storage:/app/data/storage
+      - ./data/training:/app/data/training
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: celery -A backend.workers.celery_app.celery_app worker --loglevel=info
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_BACKEND: local
+      LOCAL_STORAGE_ROOT: /app/data/storage
+      TRAINING_OUTPUT_ROOT: /app/data/training
+      TRAINING_SIMULATION: "true"
+      TRAINING_THRESHOLD: 50000
+      MIN_VALIDATION_SCORE: 85
+      TRAINING_ENABLED: "true"
+      MODEL_NAME: kaithi-hindi-llama
+      DO_SPACES_KEY: ""
+      DO_SPACES_SECRET: ""
+      DO_SPACES_BUCKET: kaithi-datasets
+      DO_SPACES_REGION: nyc3
+      DO_SPACES_ENDPOINT: https://nyc3.digitaloceanspaces.com
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./data/storage:/app/data/storage
+      - ./data/training:/app/data/training
+
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: celery -A backend.workers.celery_app.celery_app beat --loglevel=info
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
+      REDIS_URL: redis://redis:6379/0
+      TRAINING_ENABLED: "true"
+      TRAINING_BEAT_INTERVAL_SECONDS: 3600
+    depends_on:
+      - postgres
+      - redis
+
+volumes:
+  postgres_data:

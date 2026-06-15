@@ -1,0 +1,60 @@
+"""Training job ORM model for automated fine-tuning pipeline."""
+
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import DateTime, Enum, Float, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.models.database import Base
+
+
+class TrainingJobStatus(str, enum.Enum):
+    CREATED = "CREATED"
+    DATASET_PREPARATION = "DATASET_PREPARATION"
+    TRAINING_RUNNING = "TRAINING_RUNNING"
+    EVALUATION = "EVALUATION"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+ACTIVE_TRAINING_STATUSES = {
+    TrainingJobStatus.CREATED,
+    TrainingJobStatus.DATASET_PREPARATION,
+    TrainingJobStatus.TRAINING_RUNNING,
+    TrainingJobStatus.EVALUATION,
+}
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
+
+
+class TrainingJob(Base):
+    __tablename__ = "training_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    job_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    dataset_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    dataset_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[TrainingJobStatus] = mapped_column(
+        Enum(TrainingJobStatus, name="training_job_status_enum", native_enum=True),
+        nullable=False,
+        default=TrainingJobStatus.CREATED,
+        index=True,
+    )
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    training_logs: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False, default="1.0.0")
+    accuracy_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    progress: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    dataset_snapshot_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    dataset_ids_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    output_model_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    evaluation_report_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

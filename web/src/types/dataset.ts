@@ -1,41 +1,40 @@
-export type DatasetStatus = "pending" | "approved" | "rejected";
+export type DatasetStatus =
+  | "UPLOADED"
+  | "PROCESSING"
+  | "READY_FOR_TRAINING"
+  | "FAILED"
+  | "USED_FOR_TRAINING";
 
 export interface DatasetEntry {
   id: string;
   userId: string;
-  uploadedBy: string;
-  userName: string;
-  userEmail: string;
-  role: "user" | "admin";
-  kaithiImagePath?: string | null;
-  kaithiImage?: string | null;
-  kaithiText?: string | null;
-  hindiTranslation: string;
+  fileName: string;
+  fileUrl: string;
+  fileType: string;
+  language: string;
   status: DatasetStatus;
+  validationScore?: number | null;
+  errorMessage?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface CreateDatasetInput {
-  kaithiText?: string;
-  hindiTranslation: string;
-}
-
-export interface UpdateDatasetInput {
-  hindiTranslation?: string;
-  status?: DatasetStatus;
-}
-
 export interface DatasetStats {
   total: number;
-  pending: number;
-  approved: number;
-  rejected: number;
+  uploaded: number;
+  processing: number;
+  ready: number;
+  failed: number;
+  usedForTraining: number;
 }
 
 export type DatasetStatusFilter = "all" | DatasetStatus;
 
-export interface BulkDatasetAction {
-  ids: string[];
-  action: "approve" | "reject" | "delete";
+export interface DatasetUploadResult {
+  success: boolean;
+  datasetId?: string | null;
+  status?: string | null;
+  fileUrl?: string | null;
+  message?: string | null;
+  error?: string | null;
 }

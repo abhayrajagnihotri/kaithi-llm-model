@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
+import { AnimatedBackground } from "@/components/ui/AnimatedBackground";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { useAuth } from "@/context/AuthContext";
 import { getDashboardPathForRole } from "@/lib/auth/constants";
@@ -38,7 +39,12 @@ export function ProtectedRoute({
   }, [loading, isAuthenticated, role, requiredRole, router]);
 
   if (loading) {
-    return <LoadingSpinner fullScreen label="Checking authentication..." />;
+    return (
+      <div className="relative min-h-full">
+        <AnimatedBackground variant="subtle" />
+        <LoadingSpinner fullScreen label="Checking authentication..." />
+      </div>
+    );
   }
 
   if (!isAuthenticated) {
