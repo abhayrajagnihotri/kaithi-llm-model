@@ -6,6 +6,7 @@ Revises: 002_production
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 revision = "003_training_automation"
 down_revision = "002_production"
@@ -21,12 +22,15 @@ NEW_STATUSES = (
     "FAILED",
 )
 
+REGISTRY_STATUS_VALUES = ("PRODUCTION", "STAGING", "ARCHIVED")
+
 
 def upgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        op.execute("ALTER TABLE training_jobs ALTER COLUMN status DROP DEFAULT")
         op.execute("ALTER TYPE training_job_status_enum RENAME TO training_job_status_enum_old")
-        new_status = sa.Enum(*NEW_STATUSES, name="training_job_status_enum")
+        new_status = postgresql.ENUM(*NEW_STATUSES, name="training_job_status_enum")
         new_status.create(bind, checkfirst=True)
         op.execute(
             """
@@ -43,6 +47,7 @@ def upgrade() -> None:
             )::training_job_status_enum
             """
         )
+        op.execute("ALTER TABLE training_jobs ALTER COLUMN status SET DEFAULT 'CREATED'")
         op.execute("DROP TYPE training_job_status_enum_old")
 
     op.add_column("training_jobs", sa.Column("job_id", sa.String(length=64), nullable=True))
@@ -68,8 +73,13 @@ def upgrade() -> None:
     op.alter_column("training_jobs", "dataset_version", nullable=False)
     op.create_index("ix_training_jobs_job_id", "training_jobs", ["job_id"], unique=True)
 
-    registry_status = sa.Enum("PRODUCTION", "STAGING", "ARCHIVED", name="model_registry_status_enum")
+    registry_status = postgresql.ENUM(*REGISTRY_STATUS_VALUES, name="model_registry_status_enum")
     registry_status.create(bind, checkfirst=True)
+    registry_status_col = postgresql.ENUM(
+        *REGISTRY_STATUS_VALUES,
+        name="model_registry_status_enum",
+        create_type=False,
+    )
     op.create_table(
         "model_registry",
         sa.Column("id", sa.String(length=36), primary_key=True),
@@ -79,7 +89,7 @@ def upgrade() -> None:
         sa.Column("accuracy", sa.Float(), nullable=False),
         sa.Column("training_job_id", sa.String(length=36), nullable=True),
         sa.Column("evaluation_report_path", sa.Text(), nullable=True),
-        sa.Column("status", registry_status, nullable=False, server_default="STAGING"),
+        sa.Column("status", registry_status_col, nullable=False, server_default="STAGING"),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
     op.create_index("ix_model_registry_model_name", "model_registry", ["model_name"])
@@ -90,7 +100,7 @@ def downgrade() -> None:
     op.drop_index("ix_model_registry_status", table_name="model_registry")
     op.drop_index("ix_model_registry_model_name", table_name="model_registry")
     op.drop_table("model_registry")
-    sa.Enum(name="model_registry_status_enum").drop(op.get_bind(), checkfirst=True)
+    postgresql.ENUM(name="model_registry_status_enum").drop(op.get_bind(), checkfirst=True)
 
     op.drop_index("ix_training_jobs_job_id", table_name="training_jobs")
     op.drop_column("training_jobs", "evaluation_report_path")

@@ -41,7 +41,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Migration check
-        run: alembic upgrade head
+        run: |
+          alembic upgrade head
+          alembic upgrade head
       - name: Run backend tests
         run: |
           pytest tests/ -v --ignore=tests/test_ocr_llama_pipeline.py
