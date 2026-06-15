@@ -41,7 +41,15 @@ class TrainingLockService:
             acquired = client.set(LOCK_KEY, job_id, nx=True, ex=ttl_seconds)
             if acquired:
                 logger.info("Acquired training lock for job %s", job_id)
-            return bool(acquired)
+                return True
+
+            current = client.get(LOCK_KEY)
+            if current == job_id:
+                client.expire(LOCK_KEY, ttl_seconds)
+                logger.info("Refreshed training lock for job %s", job_id)
+                return True
+
+            return False
 
         if self._fallback_lock is None:
             self._fallback_lock = job_id
@@ -71,6 +79,13 @@ class TrainingLockService:
     def is_locked(self) -> bool:
         return self.current_holder() is not None
 
+    def force_clear(self) -> None:
+        """Remove any held lock — used by tests and recovery tooling."""
+        client = self._client()
+        if client:
+            client.delete(LOCK_KEY)
+        self._fallback_lock = None
+
 
 _lock_singleton: Optional[TrainingLockService] = None
 
@@ -83,5 +98,22 @@ def get_training_lock() -> TrainingLockService:
 
 
 def reset_training_lock() -> None:
+    """Reset lock singleton and clear any persisted Redis lock."""
     global _lock_singleton
+    if _lock_singleton is not None:
+        _lock_singleton.force_clear()
+    else:
+        _clear_redis_lock_key()
     _lock_singleton = None
+
+
+def _clear_redis_lock_key() -> None:
+    try:
+        import redis
+
+        settings = get_settings()
+        client = redis.Redis.from_url(settings.redis_url, decode_responses=True)
+        client.ping()
+        client.delete(LOCK_KEY)
+    except Exception:
+        return
