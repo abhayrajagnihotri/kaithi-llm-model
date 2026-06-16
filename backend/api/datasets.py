@@ -35,6 +35,8 @@ router = APIRouter(prefix="/datasets", tags=["Datasets"])
 async def upload_dataset(
     file: UploadFile = File(..., description="Kaithi image or text file"),
     language: str = Form(default="kaithi"),
+    kaithi_text: Optional[str] = Form(default=None, description="Optional Kaithi text transcript"),
+    hindi_text: str = Form(..., description="Required Hindi translation reference"),
     user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
     content_length: Optional[int] = Header(default=None, alias="Content-Length"),
@@ -45,6 +47,8 @@ async def upload_dataset(
         user_id=user.id,
         file=file,
         language=language,
+        kaithi_text=kaithi_text,
+        hindi_text=hindi_text,
         content_length=content_length,
     )
 

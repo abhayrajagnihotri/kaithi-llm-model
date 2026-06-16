@@ -193,7 +193,7 @@ class TrainingDatasetBuilder:
 
     @staticmethod
     def _valid_pair(record: dict[str, str]) -> bool:
-        return bool(record.get("input", "").strip())
+        return bool(record.get("input", "").strip()) and bool(record.get("output", "").strip())
 
     @staticmethod
     def _write_jsonl(path: Path, records: list[dict[str, str]]) -> None:

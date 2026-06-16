@@ -14,7 +14,10 @@ export function apiError(message: string, status = 400) {
 }
 
 export function apiSuccess<T>(data: T, status = 200) {
-  return NextResponse.json(data, { status });
+  return NextResponse.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store, private" },
+  });
 }
 
 export function handleApiError(error: unknown) {

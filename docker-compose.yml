@@ -1,8 +1,23 @@
 version: "3.9"
 
+x-common-env: &common-env
+  AUTH_SECRET: ${AUTH_SECRET:-change-me-in-production}
+  DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
+  REDIS_URL: redis://redis:6379/0
+  STORAGE_BACKEND: local
+  LOCAL_STORAGE_ROOT: /app/data/storage
+  TRAINING_OUTPUT_ROOT: /app/data/training
+  TRAINING_SIMULATION: "true"
+  TRAINING_THRESHOLD: 50000
+  MIN_VALIDATION_SCORE: 85
+  TRAINING_ENABLED: "true"
+  MODEL_NAME: kaithi-hindi-llama
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -11,40 +26,40 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kaithi_ai"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   api:
     build:
       context: .
       dockerfile: Dockerfile
+    restart: unless-stopped
     command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
-      REDIS_URL: redis://redis:6379/0
-      STORAGE_BACKEND: local
-      LOCAL_STORAGE_ROOT: /app/data/storage
-      TRAINING_OUTPUT_ROOT: /app/data/training
-      TRAINING_SIMULATION: "true"
-      TRAINING_THRESHOLD: 50000
-      MIN_VALIDATION_SCORE: 85
-      TRAINING_ENABLED: "true"
-      MODEL_NAME: kaithi-hindi-llama
-      DO_SPACES_KEY: ""
-      DO_SPACES_SECRET: ""
-      DO_SPACES_BUCKET: kaithi-datasets
-      DO_SPACES_REGION: nyc3
-      DO_SPACES_ENDPOINT: https://nyc3.digitaloceanspaces.com
+      <<: *common-env
     depends_on:
-      - postgres
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
       - ./data/storage:/app/data/storage
       - ./data/training:/app/data/training
@@ -53,28 +68,19 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    restart: unless-stopped
     command: celery -A backend.workers.celery_app.celery_app worker --loglevel=info
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
-      REDIS_URL: redis://redis:6379/0
-      STORAGE_BACKEND: local
-      LOCAL_STORAGE_ROOT: /app/data/storage
-      TRAINING_OUTPUT_ROOT: /app/data/training
-      TRAINING_SIMULATION: "true"
-      TRAINING_THRESHOLD: 50000
-      MIN_VALIDATION_SCORE: 85
-      TRAINING_ENABLED: "true"
-      MODEL_NAME: kaithi-hindi-llama
-      DO_SPACES_KEY: ""
-      DO_SPACES_SECRET: ""
-      DO_SPACES_BUCKET: kaithi-datasets
-      DO_SPACES_REGION: nyc3
-      DO_SPACES_ENDPOINT: https://nyc3.digitaloceanspaces.com
+      <<: *common-env
     depends_on:
-      - postgres
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
     volumes:
       - ./data/storage:/app/data/storage
       - ./data/training:/app/data/training
@@ -83,17 +89,40 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    restart: unless-stopped
     command: celery -A backend.workers.celery_app.celery_app beat --loglevel=info
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
-      REDIS_URL: redis://redis:6379/0
-      TRAINING_ENABLED: "true"
+      <<: *common-env
       TRAINING_BEAT_INTERVAL_SECONDS: 3600
     depends_on:
-      - postgres
-      - redis
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: backend/docker/Dockerfile.frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
+      AUTH_SECRET: ${AUTH_SECRET:-change-me-in-production}
+      AI_API_URL: http://api:8000
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_AI_API_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
 
 volumes:
   postgres_data:

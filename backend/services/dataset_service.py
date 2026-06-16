@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 
@@ -48,8 +49,23 @@ class DatasetService:
         user_id: str,
         file: UploadFile,
         language: str = "kaithi",
+        kaithi_text: str | None = None,
+        hindi_text: str | None = None,
         content_length: int | None = None,
     ) -> UploadResult:
+        hindi = (hindi_text or "").strip()
+        if not hindi:
+            return UploadResult(
+                success=False,
+                dataset_id=None,
+                status=None,
+                file_url=None,
+                message="Upload failed",
+                error="Hindi translation is required.",
+            )
+
+        optional_kaithi = (kaithi_text or "").strip()
+
         filename = file.filename or "upload.bin"
         content_type = normalize_content_type(file.content_type, filename)
         data = await file.read()
@@ -108,6 +124,13 @@ class DatasetService:
             storage_provider=storage_provider,
             language=language,
             status=DatasetStatus.UPLOADED,
+            metadata_json=json.dumps(
+                {
+                    "kaithi_text": optional_kaithi or None,
+                    "hindi_text": hindi,
+                },
+                ensure_ascii=False,
+            ),
         )
         self._db.add(dataset)
         self._db.commit()

@@ -70,9 +70,9 @@ class Settings(BaseSettings):
     rate_limit_requests: int = Field(default=120, alias="RATE_LIMIT_REQUESTS")
     rate_limit_window_seconds: int = Field(default=60, alias="RATE_LIMIT_WINDOW_SECONDS")
 
-    # CORS
+    # CORS — include your VPS IP/domain with protocol, e.g. http://203.0.113.10
     cors_origins: str = Field(
-        default="http://localhost:3000,http://127.0.0.1:3000",
+        default="http://localhost:3000,http://127.0.0.1:3000,http://localhost,http://127.0.0.1",
         alias="CORS_ORIGINS",
     )
 

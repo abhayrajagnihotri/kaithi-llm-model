@@ -22,7 +22,11 @@ async def test_successful_upload_persists_dataset(db_session, temp_storage_root,
     service = DatasetService(db_session)
     upload = UploadFile(filename="sample.txt", file=io.BytesIO(b"Kaithi text sample"))
 
-    result = await service.upload_dataset(user_id="user-123", file=upload)
+    result = await service.upload_dataset(
+        user_id="user-123",
+        file=upload,
+        hindi_text="हिंदी अनुवाद",
+    )
 
     assert result.success is True
     assert result.dataset_id is not None
@@ -46,7 +50,11 @@ async def test_invalid_file_rejected(db_session, temp_storage_root, monkeypatch)
     service = DatasetService(db_session)
     upload = UploadFile(filename="bad.exe", file=io.BytesIO(b"binary"))
 
-    result = await service.upload_dataset(user_id="user-123", file=upload)
+    result = await service.upload_dataset(
+        user_id="user-123",
+        file=upload,
+        hindi_text="हिंदी अनुवाद",
+    )
 
     assert result.success is False
     assert result.error is not None
@@ -65,8 +73,29 @@ async def test_image_upload_saved(db_session, temp_storage_root, monkeypatch):
     service = DatasetService(db_session)
     upload = UploadFile(filename="page.png", file=io.BytesIO(make_png_bytes()))
 
-    result = await service.upload_dataset(user_id="user-123", file=upload)
+    result = await service.upload_dataset(
+        user_id="user-123",
+        file=upload,
+        hindi_text="हिंदी अनुवाद",
+    )
 
     assert result.success is True
     saved = db_session.get(Dataset, result.dataset_id)
     assert saved.file_type == "image/png"
+
+
+@pytest.mark.asyncio
+async def test_missing_hindi_text_rejected(db_session, temp_storage_root, monkeypatch):
+    monkeypatch.setattr(
+        "backend.services.dataset_service.process_dataset_task.delay",
+        lambda dataset_id: None,
+    )
+
+    service = DatasetService(db_session)
+    upload = UploadFile(filename="sample.txt", file=io.BytesIO(b"Kaithi text sample"))
+
+    result = await service.upload_dataset(user_id="user-123", file=upload, hindi_text="  ")
+
+    assert result.success is False
+    assert result.error is not None
+    assert "Hindi" in result.error

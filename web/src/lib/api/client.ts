@@ -13,6 +13,7 @@ async function parseJson<T>(response: Response): Promise<T> {
 export async function fetchSessionUser(): Promise<SessionUser | null> {
   const response = await fetch("/api/auth/session", {
     credentials: "include",
+    cache: "no-store",
   });
 
   if (!response.ok) {
@@ -31,6 +32,7 @@ export async function loginApi(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
+    cache: "no-store",
     body: JSON.stringify({ email, password }),
   });
 
@@ -55,6 +57,7 @@ export async function signupApi(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
+    cache: "no-store",
     body: JSON.stringify({ name, email, password }),
   });
 
@@ -74,6 +77,7 @@ export async function logoutApi(): Promise<void> {
   await fetch("/api/auth/logout", {
     method: "POST",
     credentials: "include",
+    cache: "no-store",
   });
 }
 

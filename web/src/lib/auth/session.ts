@@ -1,5 +1,6 @@
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
 
 import type { SessionUser } from "@/types/user";
 
@@ -14,6 +15,51 @@ function getAuthSecret(): Uint8Array {
   }
 
   return new TextEncoder().encode(secret);
+}
+
+/** Resolve cookie flags for VPS/http vs HTTPS production deployments. */
+export function getSessionCookieOptions(): {
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: "lax" | "none" | "strict";
+  path: string;
+  maxAge: number;
+} {
+  const appUrl = (
+    process.env.NEXT_PUBLIC_APP_URL ??
+    process.env.APP_URL ??
+    ""
+  ).trim();
+
+  const cookieSecureEnv = process.env.COOKIE_SECURE?.trim().toLowerCase();
+  let secure: boolean;
+
+  if (cookieSecureEnv === "true") {
+    secure = true;
+  } else if (cookieSecureEnv === "false") {
+    secure = false;
+  } else {
+    // Default: Secure only when the public app URL uses HTTPS.
+    // NODE_ENV=production on an HTTP VPS must NOT force Secure cookies.
+    secure = appUrl.startsWith("https://");
+  }
+
+  const sameSiteEnv = process.env.COOKIE_SAMESITE?.trim().toLowerCase();
+  let sameSite: "lax" | "none" | "strict" = "lax";
+
+  if (sameSiteEnv === "none" && secure) {
+    sameSite = "none";
+  } else if (sameSiteEnv === "strict") {
+    sameSite = "strict";
+  }
+
+  return {
+    httpOnly: true,
+    secure,
+    sameSite,
+    path: "/",
+    maxAge: SESSION_MAX_AGE_SECONDS,
+  };
 }
 
 export async function createSessionToken(user: SessionUser): Promise<string> {
@@ -54,22 +100,47 @@ export async function verifySessionToken(
   }
 }
 
+/** Attach session cookie directly to a route handler response (reliable on VPS). */
+export async function applySessionCookieToResponse(
+  response: NextResponse,
+  user: SessionUser,
+): Promise<NextResponse> {
+  const token = await createSessionToken(user);
+  const options = getSessionCookieOptions();
+  response.cookies.set(SESSION_COOKIE_NAME, token, options);
+
+  console.info("[auth] Set kaithi_session cookie", {
+    secure: options.secure,
+    sameSite: options.sameSite,
+    userId: user.id,
+  });
+
+  return response;
+}
+
+export function clearSessionCookieFromResponse(
+  response: NextResponse,
+): NextResponse {
+  const options = getSessionCookieOptions();
+  response.cookies.set(SESSION_COOKIE_NAME, "", {
+    ...options,
+    maxAge: 0,
+  });
+  return response;
+}
+
 export async function setSessionCookie(user: SessionUser): Promise<void> {
   const token = await createSessionToken(user);
   const cookieStore = await cookies();
-
-  cookieStore.set(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_MAX_AGE_SECONDS,
-  });
+  cookieStore.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions());
 }
 
 export async function clearSessionCookie(): Promise<void> {
   const cookieStore = await cookies();
-  cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.set(SESSION_COOKIE_NAME, "", {
+    ...getSessionCookieOptions(),
+    maxAge: 0,
+  });
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {

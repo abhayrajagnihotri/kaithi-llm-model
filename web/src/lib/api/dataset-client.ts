@@ -28,10 +28,26 @@ function mapDataset(raw: Record<string, unknown>): DatasetEntry {
   };
 }
 
-export async function uploadDatasetApi(file: File, language = "kaithi"): Promise<DatasetUploadResult> {
+export interface DatasetUploadPayload {
+  file: File;
+  hindiText: string;
+  kaithiText?: string;
+  language?: string;
+}
+
+export async function uploadDatasetApi({
+  file,
+  hindiText,
+  kaithiText,
+  language = "kaithi",
+}: DatasetUploadPayload): Promise<DatasetUploadResult> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("language", language);
+  formData.append("hindi_text", hindiText);
+  if (kaithiText) {
+    formData.append("kaithi_text", kaithiText);
+  }
 
   const response = await fetch("/api/datasets/upload", {
     method: "POST",

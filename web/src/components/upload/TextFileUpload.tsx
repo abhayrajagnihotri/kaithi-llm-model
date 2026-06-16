@@ -11,6 +11,8 @@ interface TextFileUploadProps {
   fileName?: string;
   onChange: (content: string | undefined, fileName?: string) => void;
   onError: (message: string) => void;
+  label?: string;
+  description?: string;
 }
 
 export function TextFileUpload({
@@ -18,6 +20,8 @@ export function TextFileUpload({
   fileName,
   onChange,
   onError,
+  label = "Kaithi Text File (Optional)",
+  description,
 }: TextFileUploadProps) {
   const handleFileChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -62,7 +66,10 @@ export function TextFileUpload({
 
   return (
     <div className="space-y-2">
-      <Label>Kaithi Text File (Optional)</Label>
+      <Label>{label}</Label>
+      {description ? (
+        <p className="text-xs text-slate-500 dark:text-slate-400">{description}</p>
+      ) : null}
 
       {value ? (
         <div className="rounded-xl border border-slate-200 dark:border-slate-700">

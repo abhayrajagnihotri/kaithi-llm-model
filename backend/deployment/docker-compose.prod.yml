@@ -16,7 +16,7 @@ x-common-env: &common-env
   TRAINING_SIMULATION: ${TRAINING_SIMULATION:-false}
   INFERENCE_SIMULATION: ${INFERENCE_SIMULATION:-false}
   MODEL_NAME: ${MODEL_NAME:-kaithi-hindi-llama}
-  CORS_ORIGINS: ${CORS_ORIGINS:-https://your-app.ondigitalocean.app}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://127.0.0.1,http://localhost:3000}
 
 services:
   postgres:
@@ -130,11 +130,16 @@ services:
       dockerfile: backend/docker/Dockerfile.frontend
     restart: unless-stopped
     environment:
-      AI_API_URL: http://backend:8000
-      NEXT_PUBLIC_AI_API_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      AI_API_URL: http://backend:8000
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost}
+      NEXT_PUBLIC_AI_API_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
     depends_on:
       - backend
+      - postgres
     ports:
       - "3000:3000"
 

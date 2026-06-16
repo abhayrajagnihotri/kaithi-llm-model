@@ -1,8 +1,4 @@
-import {
-  clearSessionCookie,
-  getSessionUser,
-  setSessionCookie,
-} from "@/lib/auth/session";
+import { clearSessionCookie, getSessionUser } from "@/lib/auth/session";
 import { getDashboardPathForRole } from "@/lib/auth/constants";
 import { findUserById } from "@/repositories/user.repository";
 import { createUser, getUserByEmail, verifyUser } from "@/services/user.service";
@@ -35,11 +31,13 @@ export async function signupUser(
 
   const user = await createUser({ name, email, password, role: "user" });
   const sessionUser = toSessionUser(user);
-  await setSessionCookie(sessionUser);
+
+  console.info("[auth/signup] User created", { userId: user.id, email: user.email });
 
   return {
     success: true,
     redirectTo: getDashboardPathForRole(user.role),
+    user: sessionUser,
   };
 }
 
@@ -54,11 +52,13 @@ export async function loginUser(
   }
 
   const sessionUser = toSessionUser(user);
-  await setSessionCookie(sessionUser);
+
+  console.info("[auth/login] User authenticated", { userId: user.id, email: user.email });
 
   return {
     success: true,
     redirectTo: getDashboardPathForRole(user.role),
+    user: sessionUser,
   };
 }
 
@@ -70,12 +70,16 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   const session = await getSessionUser();
 
   if (!session) {
+    console.info("[auth/session] No valid session token in cookies");
     return null;
   }
 
   const user = await findUserById(session.id);
 
   if (!user) {
+    console.warn("[auth/session] Session user not found in database", {
+      userId: session.id,
+    });
     await clearSessionCookie();
     return null;
   }

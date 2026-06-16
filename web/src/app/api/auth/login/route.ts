@@ -1,8 +1,14 @@
 import { NextRequest } from "next/server";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api/errors";
+import {
+  applySessionCookieToResponse,
+  SESSION_COOKIE_NAME,
+} from "@/lib/auth/session";
 import { loginSchema } from "@/lib/validations/dataset.schema";
 import { loginUser } from "@/services/auth.service";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
@@ -19,7 +25,20 @@ export async function POST(request: NextRequest) {
       return apiError(result.error ?? "Login failed.", 401);
     }
 
-    return apiSuccess({ redirectTo: result.redirectTo });
+    const response = apiSuccess({ redirectTo: result.redirectTo });
+
+    if (result.user) {
+      await applySessionCookieToResponse(response, result.user);
+    } else {
+      console.warn("[auth/login] Login succeeded but no user returned for session");
+    }
+
+    console.info("[auth/login] Response Set-Cookie present:", {
+      hasSetCookie: response.headers.has("set-cookie"),
+      cookieName: SESSION_COOKIE_NAME,
+    });
+
+    return response;
   } catch (error) {
     return handleApiError(error);
   }

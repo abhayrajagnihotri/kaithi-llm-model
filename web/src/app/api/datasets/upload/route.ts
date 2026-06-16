@@ -14,7 +14,17 @@ export async function POST(request: NextRequest) {
       body: formData,
     });
 
-    const data = await response.json();
+    const raw = await response.text();
+    let data: { error?: string; success?: boolean; message?: string };
+
+    try {
+      data = raw ? (JSON.parse(raw) as typeof data) : {};
+    } catch {
+      return apiError(
+        raw.trim() || "Upload failed — backend returned an invalid response.",
+        response.status >= 400 ? response.status : 502,
+      );
+    }
 
     if (!response.ok) {
       return apiError(data.error ?? "Upload failed.", response.status);

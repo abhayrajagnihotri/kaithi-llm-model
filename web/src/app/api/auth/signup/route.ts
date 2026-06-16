@@ -1,8 +1,14 @@
 import { NextRequest } from "next/server";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api/errors";
+import {
+  applySessionCookieToResponse,
+  SESSION_COOKIE_NAME,
+} from "@/lib/auth/session";
 import { signupSchema } from "@/lib/validations/dataset.schema";
 import { signupUser } from "@/services/auth.service";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,7 +29,20 @@ export async function POST(request: NextRequest) {
       return apiError(result.error ?? "Signup failed.", 409);
     }
 
-    return apiSuccess({ redirectTo: result.redirectTo }, 201);
+    const response = apiSuccess({ redirectTo: result.redirectTo }, 201);
+
+    if (result.user) {
+      await applySessionCookieToResponse(response, result.user);
+    } else {
+      console.warn("[auth/signup] Signup succeeded but no user returned for session");
+    }
+
+    console.info("[auth/signup] Response Set-Cookie present:", {
+      hasSetCookie: response.headers.has("set-cookie"),
+      cookieName: SESSION_COOKIE_NAME,
+    });
+
+    return response;
   } catch (error) {
     return handleApiError(error);
   }

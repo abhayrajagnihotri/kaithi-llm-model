@@ -57,10 +57,16 @@ def get_current_user(
 ) -> AuthUser:
     token = credentials.credentials if credentials else kaithi_session
     if not token:
+        logger.info(
+            "Auth rejected: missing session (cookie_present=%s, bearer_present=%s)",
+            bool(kaithi_session),
+            bool(credentials),
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
         )
+    logger.debug("Auth token received (source=%s)", "bearer" if credentials else "cookie")
     return _decode_token(token)
 
 

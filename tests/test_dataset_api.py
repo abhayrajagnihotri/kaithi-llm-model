@@ -11,7 +11,7 @@ from tests.conftest import make_dataset, make_png_bytes
 def test_upload_endpoint_success(api_client):
     response = api_client.post(
         "/api/datasets/upload",
-        data={"language": "kaithi"},
+        data={"language": "kaithi", "hindi_text": "नमस्ते"},
         files={"file": ("sample.txt", io.BytesIO(b"Kaithi dataset line"), "text/plain")},
     )
 
@@ -26,6 +26,7 @@ def test_upload_endpoint_success(api_client):
 def test_upload_invalid_file(api_client):
     response = api_client.post(
         "/api/datasets/upload",
+        data={"hindi_text": "नमस्ते"},
         files={"file": ("bad.exe", io.BytesIO(b"bad"), "application/octet-stream")},
     )
 
@@ -80,6 +81,16 @@ def test_upload_requires_auth(dataset_app):
 def test_png_upload(api_client):
     response = api_client.post(
         "/api/datasets/upload",
+        data={"hindi_text": "हिंदी अनुवाद"},
         files={"file": ("page.png", io.BytesIO(make_png_bytes()), "image/png")},
     )
     assert response.status_code == 201
+
+
+def test_upload_requires_hindi_text(api_client):
+    response = api_client.post(
+        "/api/datasets/upload",
+        files={"file": ("sample.txt", io.BytesIO(b"Kaithi line"), "text/plain")},
+    )
+    assert response.status_code == 422
+    assert "Hindi" in response.json()["error"]

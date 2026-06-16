@@ -70,11 +70,23 @@ class DatasetProcessor:
                 file_path=None,
             )
 
+        metadata = self._read_upload_metadata(dataset)
         kaithi_input, hindi_output = self._extract_training_pair(
             cleaned,
             dataset.file_type,
             dataset.file_path,
+            metadata,
         )
+        if not hindi_output.strip():
+            return ProcessResult(
+                success=False,
+                validation_score=validation_score,
+                metadata_json=None,
+                error_message="Hindi translation is required.",
+                file_url=None,
+                file_path=None,
+            )
+
         formatted = self._format_for_training(kaithi_input, hindi_output)
 
         try:
@@ -105,6 +117,7 @@ class DatasetProcessor:
         dataset.validation_score = validation_score
         dataset.metadata_json = json.dumps(
             {
+                **metadata,
                 "original_url": processed_url,
                 "original_path": processed_path,
                 "training_record_path": ready_path,
@@ -178,15 +191,34 @@ class DatasetProcessor:
         return "\n".join(line.strip() for line in text.splitlines() if line.strip())
 
     @staticmethod
-    def _extract_training_pair(cleaned: str, file_type: str, file_path: str) -> tuple[str, str]:
+    def _read_upload_metadata(dataset: Dataset) -> dict:
+        if not dataset.metadata_json:
+            return {}
+        try:
+            payload = json.loads(dataset.metadata_json)
+        except json.JSONDecodeError:
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    @staticmethod
+    def _extract_training_pair(
+        cleaned: str,
+        file_type: str,
+        file_path: str,
+        metadata: dict,
+    ) -> tuple[str, str]:
+        kaithi_override = str(metadata.get("kaithi_text") or "").strip()
+        hindi_reference = str(metadata.get("hindi_text") or "").strip()
+
         if cleaned.startswith("image://") or file_type.startswith("image/"):
-            return file_path, ""
+            kaithi_input = kaithi_override or file_path
+            return kaithi_input, hindi_reference
 
         if cleaned.startswith("{"):
             try:
                 record = json.loads(cleaned)
             except json.JSONDecodeError:
-                return cleaned, ""
+                return kaithi_override or cleaned, hindi_reference
             if isinstance(record, dict):
                 kaithi = str(
                     record.get("input")
@@ -203,10 +235,13 @@ class DatasetProcessor:
                     or record.get("target")
                     or ""
                 )
-                return kaithi.strip(), hindi.strip()
-            return cleaned, ""
+                return (
+                    kaithi_override or kaithi.strip(),
+                    hindi_reference or hindi.strip(),
+                )
+            return kaithi_override or cleaned, hindi_reference
 
-        return cleaned, ""
+        return kaithi_override or cleaned, hindi_reference
 
     @staticmethod
     def _format_for_training(kaithi_input: str, hindi_output: str) -> str:

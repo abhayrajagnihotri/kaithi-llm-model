@@ -19,4 +19,5 @@ export interface AuthResult {
   success: boolean;
   error?: string;
   redirectTo?: string;
+  user?: SessionUser;
 }
