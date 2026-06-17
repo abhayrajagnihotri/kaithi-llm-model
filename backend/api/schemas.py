@@ -8,6 +8,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from backend.models.dataset import Dataset
+from backend.services.storage import public_storage_reference
 
 
 class DatasetUploadResponse(BaseModel):
@@ -64,7 +65,11 @@ def dataset_to_detail(dataset: Dataset) -> DatasetItem:
         user_id=dataset.user_id,
         file_name=dataset.file_name,
         file_path=dataset.file_path,
-        file_url=dataset.file_url,
+        file_url=public_storage_reference(
+            file_path=dataset.file_path,
+            file_url=dataset.file_url,
+            storage_provider=dataset.storage_provider,
+        ),
         file_type=dataset.file_type,
         file_size=dataset.file_size,
         language=dataset.language,

@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api/errors";
 import {
@@ -40,6 +41,10 @@ export async function POST(request: NextRequest) {
 
     return response;
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientInitializationError) {
+      console.error("[auth/login] Database connection failed:", error.message);
+      return apiError("Database connection failed. Please try again shortly.", 503);
+    }
     return handleApiError(error);
   }
 }

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend.api.auth import AuthUser, get_current_user, require_admin
 from backend.models.database import get_db
 from backend.services.dataset_service import DatasetService
+from backend.services.storage import public_storage_reference
 from backend.api.schemas import (
     DatasetDetailResponse,
     DatasetListResponse,
@@ -125,7 +126,11 @@ def admin_export_records(
     service = DatasetService(db)
     records = [
         {
-            "file_url": dataset.file_url,
+            "file_url": public_storage_reference(
+                file_path=dataset.file_path,
+                file_url=dataset.file_url,
+                storage_provider=dataset.storage_provider,
+            ),
             "file_path": dataset.file_path,
             "file_name": dataset.file_name,
             "language": dataset.language,

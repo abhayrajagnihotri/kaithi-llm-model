@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.config.settings import get_settings
 from backend.models.dataset import Dataset, DatasetStatus
-from backend.services.storage import FOLDER_UPLOADS, StorageError, upload_file
+from backend.services.storage import FOLDER_UPLOADS, StorageError, public_storage_reference, upload_file
 from backend.services.validation import normalize_content_type, validate_upload_request
 from backend.workers.dataset_tasks import process_dataset_task
 
@@ -104,7 +104,7 @@ class DatasetService:
                 folder=FOLDER_UPLOADS,
             )
         except StorageError as exc:
-            logger.exception("Storage upload failed")
+            logger.error("Storage upload failed: %s", exc)
             return UploadResult(
                 success=False,
                 dataset_id=None,
@@ -148,7 +148,11 @@ class DatasetService:
             success=True,
             dataset_id=dataset.id,
             status=DatasetStatus.UPLOADED.value,
-            file_url=file_url,
+            file_url=public_storage_reference(
+                file_path=file_path,
+                file_url=file_url,
+                storage_provider=storage_provider,
+            ),
             message="Upload successful. Validation started.",
         )
 

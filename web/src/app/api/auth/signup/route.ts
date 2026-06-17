@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api/errors";
 import {
@@ -44,6 +45,19 @@ export async function POST(request: NextRequest) {
 
     return response;
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      if (error.code === "P2021") {
+        console.error("[auth/signup] Missing database table:", error.meta);
+        return apiError(
+          "Database is not ready yet. Wait a minute and try again, or contact support.",
+          503,
+        );
+      }
+    }
+    if (error instanceof Prisma.PrismaClientInitializationError) {
+      console.error("[auth/signup] Database connection failed:", error.message);
+      return apiError("Database connection failed. Please try again shortly.", 503);
+    }
     return handleApiError(error);
   }
 }

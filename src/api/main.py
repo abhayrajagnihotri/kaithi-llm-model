@@ -71,6 +71,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     from src.api.dependencies.providers import get_ocr_service, get_translation_service
 
+    if settings.storage_backend == "spaces":
+        from backend.services.storage import StorageError, check_storage_connection
+
+        try:
+            check_storage_connection()
+            logger.info("DigitalOcean Spaces connection verified.")
+        except StorageError as exc:
+            logger.error("DigitalOcean Spaces connection failed: %s", exc)
+
     try:
         get_ocr_service().load()
         get_translation_service()
@@ -113,6 +122,10 @@ def create_app() -> FastAPI:
     async def runtime_error_handler(request: Request, exc: RuntimeError) -> JSONResponse:
         logger.error("RuntimeError at %s: %s", request.url.path, exc, exc_info=True)
         return JSONResponse(status_code=500, content={"detail": "An internal server error occurred."})
+
+    @application.get("/", include_in_schema=False)
+    def api_root() -> dict[str, str]:
+        return {"status": "ok", "health": "/health", "docs": "/docs"}
 
     @application.get("/metrics", include_in_schema=False)
     def prometheus_metrics():

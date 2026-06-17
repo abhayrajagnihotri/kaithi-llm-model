@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Verify Kaithi VPS deployment — run after docker-compose up.
+# Usage: ./scripts/verify-vps.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+DC="docker-compose"
+if docker compose version >/dev/null 2>&1; then
+  DC="docker compose"
+fi
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+pass() { echo -e "${GREEN}✓${NC} $1"; }
+fail() { echo -e "${RED}✗${NC} $1"; ERRORS=$((ERRORS + 1)); }
+warn() { echo -e "${YELLOW}!${NC} $1"; }
+
+ERRORS=0
+
+echo "=== Kaithi VPS verification ==="
+echo ""
+
+# 1. Containers
+echo "--- Containers ---"
+if $DC ps --status running 2>/dev/null | grep -q api; then
+  pass "API container running"
+else
+  fail "API container not running"
+fi
+if $DC ps --status running 2>/dev/null | grep -q frontend; then
+  pass "Frontend container running"
+else
+  fail "Frontend container not running"
+fi
+if $DC ps --status running 2>/dev/null | grep -q worker; then
+  pass "Worker container running"
+else
+  fail "Worker container not running"
+fi
+
+# 2. .env file
+echo ""
+echo "--- Environment ---"
+if [ -f .env ]; then
+  pass ".env file exists"
+else
+  fail ".env file missing — copy from .env.example"
+fi
+
+if grep -q '^AUTH_SECRET=' .env 2>/dev/null; then
+  pass "AUTH_SECRET set"
+else
+  fail "AUTH_SECRET missing in .env"
+fi
+
+if grep -q '^NEXT_PUBLIC_APP_URL=' .env 2>/dev/null; then
+  pass "NEXT_PUBLIC_APP_URL set"
+else
+  warn "NEXT_PUBLIC_APP_URL not in .env (signup cookies may fail)"
+fi
+
+# 3. Secrets inside API container (length only — never print values)
+echo ""
+echo "--- Secrets loaded in API (length check) ---"
+SECRET_LEN="$($DC exec -T api sh -c 'printf %s "$DO_SPACES_SECRET" | wc -c' 2>/dev/null | tr -d ' ' || echo 0)"
+KEY_LEN="$($DC exec -T api sh -c 'printf %s "$DO_SPACES_KEY" | wc -c' 2>/dev/null | tr -d ' ' || echo 0)"
+AUTH_LEN="$($DC exec -T api sh -c 'printf %s "$AUTH_SECRET" | wc -c' 2>/dev/null | tr -d ' ' || echo 0)"
+
+if [ "${KEY_LEN:-0}" -gt 5 ]; then
+  pass "DO_SPACES_KEY loaded (${KEY_LEN} chars)"
+else
+  fail "DO_SPACES_KEY empty in API container — quote it in .env and restart"
+fi
+
+if [ "${SECRET_LEN:-0}" -gt 10 ]; then
+  pass "DO_SPACES_SECRET loaded (${SECRET_LEN} chars)"
+else
+  fail "DO_SPACES_SECRET empty/truncated — wrap in double quotes in .env and restart"
+fi
+
+if [ "${AUTH_LEN:-0}" -gt 10 ]; then
+  pass "AUTH_SECRET loaded (${AUTH_LEN} chars)"
+else
+  fail "AUTH_SECRET missing in API container"
+fi
+
+STORAGE_BACKEND="$($DC exec -T api printenv STORAGE_BACKEND 2>/dev/null | tr -d '\r' || true)"
+echo "  STORAGE_BACKEND=${STORAGE_BACKEND:-unknown}"
+
+# 4. Database tables
+echo ""
+echo "--- Database ---"
+if $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc "SELECT 1 FROM information_schema.tables WHERE table_name='users'" 2>/dev/null | grep -q 1; then
+  pass "users table exists (signup ready)"
+else
+  fail "users table missing — check: docker-compose logs frontend"
+fi
+
+if $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc "SELECT 1 FROM information_schema.tables WHERE table_name='datasets'" 2>/dev/null | grep -q 1; then
+  pass "datasets table exists (upload ready)"
+else
+  warn "datasets table missing — run: $DC exec api alembic -c /app/alembic.ini upgrade head"
+fi
+
+# 5. HTTP endpoints
+echo ""
+echo "--- HTTP ---"
+if curl -sf http://127.0.0.1:3000/ >/dev/null 2>&1; then
+  pass "Frontend responds on :3000"
+else
+  fail "Frontend not responding on :3000"
+fi
+
+HEALTH_JSON="$(curl -sf http://127.0.0.1:8000/health 2>/dev/null || true)"
+if [ -n "$HEALTH_JSON" ]; then
+  pass "API responds on :8000/health"
+  if echo "$HEALTH_JSON" | grep -q '"storage".*"ok"'; then
+    pass "Storage health OK"
+  elif echo "$HEALTH_JSON" | grep -q '"storage".*"unavailable"'; then
+    fail "Storage unhealthy — check DO_SPACES_* credentials in .env"
+  else
+    warn "Storage status unknown — inspect /health JSON"
+  fi
+else
+  fail "API not responding on :8000 — check: $DC logs api"
+fi
+
+# 6. Public URLs
+echo ""
+echo "--- URLs ---"
+APP_URL="$(grep -E '^NEXT_PUBLIC_APP_URL=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'"'"' || true)"
+echo "  Signup:  ${APP_URL:-http://YOUR_IP:3000}/signup"
+echo "  API:     ${APP_URL%:3000}:8000/health"
+
+echo ""
+if [ "$ERRORS" -eq 0 ]; then
+  echo -e "${GREEN}All checks passed.${NC}"
+  exit 0
+fi
+
+echo -e "${RED}${ERRORS} check(s) failed.${NC} Fix issues above, then run:"
+echo "  docker-compose down && docker-compose up -d --build"
+exit 1

@@ -4,6 +4,8 @@ import logging
 
 from fastapi import APIRouter, Depends
 
+from backend.config.settings import get_settings
+from backend.services.storage import StorageError, check_storage_connection
 from src.api.dependencies.providers import get_ocr_service, get_translation_service
 from src.api.schemas.health_schema import ComponentHealth, HealthResponse, ServiceStatus
 from src.api.services.ocr_service import OCRService
@@ -41,6 +43,7 @@ def health_check(
     components: dict[str, ComponentHealth] = {
         "ocr_service": _probe(ocr_service.is_ready, "ocr_service"),
         "translation_service": _probe(translation_service.is_ready, "translation_service"),
+        "storage": _probe_storage(),
     }
 
     aggregate = (
@@ -55,6 +58,17 @@ def health_check(
         version=_APP_VERSION,
         components=components,
     )
+
+
+def _probe_storage() -> ComponentHealth:
+    settings = get_settings()
+    try:
+        check_storage_connection()
+    except StorageError as exc:
+        logger.warning("Storage health check failed: %s", exc)
+        return ComponentHealth(status=ServiceStatus.UNAVAILABLE, detail=str(exc))
+
+    return ComponentHealth(status=ServiceStatus.OK, detail=f"backend={settings.storage_backend}")
 
 
 def _probe(is_ready: bool, name: str) -> ComponentHealth:

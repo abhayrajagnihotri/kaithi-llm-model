@@ -63,12 +63,37 @@ class StorageService(ABC):
     def exists(self, file_path: str) -> bool:
         ...
 
+    def check_connection(self) -> None:
+        """Verify storage is reachable; no-op for local filesystem."""
+
 
 def generate_unique_filename(original: str) -> str:
     """Sanitize and uniquify an upload filename."""
     base = Path(original).name or "upload.bin"
     safe = _SAFE_FILENAME.sub("_", base).strip("._") or "upload.bin"
     return f"{uuid.uuid4().hex}_{safe}"
+
+
+def generate_object_path(folder: str, filename: str) -> str:
+    """Build a unique storage object key under *folder*."""
+    return f"{folder}/{generate_unique_filename(filename)}"
+
+
+def _classify_boto_error(exc: Exception, operation: str) -> str:
+    """Map boto3 errors to user-safe messages (never includes credentials)."""
+    if isinstance(exc, ClientError):
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in {"InvalidAccessKeyId", "SignatureDoesNotMatch"}:
+            return "Invalid DigitalOcean Spaces credentials."
+        if code in {"NoSuchBucket", "NotFound"} and operation == "connection check":
+            return "DigitalOcean Spaces bucket not found or inaccessible."
+        if code in {"403", "AccessDenied"}:
+            return f"Access denied during {operation}. Check bucket permissions."
+        if code in {"404", "NoSuchKey"}:
+            return f"File not found during {operation}."
+    if isinstance(exc, BotoCoreError):
+        return f"Network error during {operation}: unable to reach DigitalOcean Spaces."
+    return f"Storage {operation} failed."
 
 
 class LocalStorageService(StorageService):
@@ -95,6 +120,15 @@ class LocalStorageService(StorageService):
     def exists(self, file_path: str) -> bool:
         return self._absolute_path(file_path).is_file()
 
+    def check_connection(self) -> None:
+        try:
+            self._root.mkdir(parents=True, exist_ok=True)
+            probe = self._root / ".storage_probe"
+            probe.write_bytes(b"ok")
+            probe.unlink(missing_ok=True)
+        except OSError as exc:
+            raise StorageError(f"Local storage root is not writable: {exc}") from exc
+
     def upload(
         self,
         *,
@@ -103,8 +137,8 @@ class LocalStorageService(StorageService):
         content_type: str,
         folder: str,
     ) -> tuple[str, str]:
-        safe_name = generate_unique_filename(filename)
-        file_path = f"{folder}/{safe_name}"
+        file_path = generate_object_path(folder, filename)
+        safe_name = Path(file_path).name
         path = self._path_for(folder, safe_name)
         try:
             path.write_bytes(data)
@@ -165,12 +199,28 @@ class SpacesStorageService(StorageService):
                 config=Config(signature_version="s3v4"),
             )
         except (BotoCoreError, ClientError) as exc:
-            raise StorageError(f"Failed to initialize Spaces client: {exc}") from exc
+            raise StorageError(_classify_boto_error(exc, "client initialization")) from exc
+
+    def check_connection(self) -> None:
+        try:
+            self._client.list_objects_v2(Bucket=self._bucket, MaxKeys=1)
+        except (BotoCoreError, ClientError) as exc:
+            raise StorageError(_classify_boto_error(exc, "connection check")) from exc
 
     def get_file_url(self, file_path: str) -> str:
         if self._cdn_base:
             return f"{self._cdn_base}/{file_path}"
-        return f"{self._endpoint}/{self._bucket}/{file_path}"
+        return f"spaces://{self._bucket}/{file_path}"
+
+    def generate_presigned_url(self, file_path: str, *, expires_in: int = 3600) -> str:
+        try:
+            return self._client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self._bucket, "Key": file_path},
+                ExpiresIn=expires_in,
+            )
+        except (BotoCoreError, ClientError) as exc:
+            raise StorageError(_classify_boto_error(exc, "presigned URL generation")) from exc
 
     def exists(self, file_path: str) -> bool:
         try:
@@ -187,8 +237,7 @@ class SpacesStorageService(StorageService):
         content_type: str,
         folder: str,
     ) -> tuple[str, str]:
-        safe_name = generate_unique_filename(filename)
-        file_path = f"{folder}/{safe_name}"
+        file_path = generate_object_path(folder, filename)
         try:
             self._client.put_object(
                 Bucket=self._bucket,
@@ -198,7 +247,7 @@ class SpacesStorageService(StorageService):
                 ACL="private",
             )
         except (BotoCoreError, ClientError) as exc:
-            raise StorageError(f"Spaces upload failed: {exc}") from exc
+            raise StorageError(_classify_boto_error(exc, "upload")) from exc
         url = self.get_file_url(file_path)
         logger.info("Spaces upload → %s (%d bytes)", file_path, len(data))
         return url, file_path
@@ -207,7 +256,7 @@ class SpacesStorageService(StorageService):
         try:
             self._client.delete_object(Bucket=self._bucket, Key=file_path)
         except (BotoCoreError, ClientError) as exc:
-            raise StorageError(f"Spaces delete failed for {file_path}: {exc}") from exc
+            raise StorageError(_classify_boto_error(exc, "delete")) from exc
 
     def move(self, source_path: str, dest_folder: str, filename: str) -> tuple[str, str]:
         data = self.download(source_path)
@@ -223,13 +272,8 @@ class SpacesStorageService(StorageService):
         try:
             response = self._client.get_object(Bucket=self._bucket, Key=file_path)
             return response["Body"].read()
-        except ClientError as exc:
-            error_code = exc.response.get("Error", {}).get("Code", "")
-            if error_code in {"404", "NoSuchKey", "NotFound"}:
-                raise StorageError(f"File not found: {file_path}") from exc
-            raise StorageError(f"Spaces download failed: {exc}") from exc
-        except BotoCoreError as exc:
-            raise StorageError(f"Spaces download failed: {exc}") from exc
+        except (BotoCoreError, ClientError) as exc:
+            raise StorageError(_classify_boto_error(exc, "download")) from exc
 
 
 _storage_singleton: StorageService | None = None
@@ -282,3 +326,16 @@ def delete_file(file_path: str) -> None:
 
 def get_file_url(file_path: str) -> str:
     return get_storage_service().get_file_url(file_path)
+
+
+def check_storage_connection() -> None:
+    """Verify the configured storage backend is reachable."""
+    get_storage_service().check_connection()
+
+
+def public_storage_reference(*, file_path: str, file_url: str, storage_provider: str) -> str:
+    """Return a client-safe storage reference (never exposes private bucket URLs)."""
+    if storage_provider == "spaces":
+        if file_url.startswith("spaces://") or "digitaloceanspaces.com" in file_url:
+            return file_path
+    return file_url

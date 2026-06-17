@@ -30,10 +30,10 @@ class Settings(BaseSettings):
     # DigitalOcean Spaces — primary env names (DO_SPACES_*)
     do_spaces_key: str = Field(default="", alias="DO_SPACES_KEY")
     do_spaces_secret: str = Field(default="", alias="DO_SPACES_SECRET")
-    do_spaces_bucket: str = Field(default="kaithi-datasets", alias="DO_SPACES_BUCKET")
-    do_spaces_region: str = Field(default="nyc3", alias="DO_SPACES_REGION")
+    do_spaces_bucket: str = Field(default="eduyogi", alias="DO_SPACES_BUCKET")
+    do_spaces_region: str = Field(default="sfo3", alias="DO_SPACES_REGION")
     do_spaces_endpoint: str = Field(
-        default="https://nyc3.digitaloceanspaces.com",
+        default="https://sfo3.digitaloceanspaces.com",
         alias="DO_SPACES_ENDPOINT",
     )
     do_spaces_cdn_base_url: str = Field(default="", alias="DO_SPACES_CDN_BASE_URL")
@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     celery_result_backend: str = Field(default="", alias="CELERY_RESULT_BACKEND")
 
     # Training automation
-    training_threshold: int = Field(default=50000, alias="TRAINING_THRESHOLD")
+    training_threshold: int = Field(default=500, alias="TRAINING_THRESHOLD")
     min_validation_score: float = Field(default=85.0, alias="MIN_VALIDATION_SCORE")
     training_enabled: bool = Field(default=True, alias="TRAINING_ENABLED")
     model_name: str = Field(default="kaithi-hindi-llama", alias="MODEL_NAME")
@@ -122,6 +122,23 @@ class Settings(BaseSettings):
     @property
     def resolved_spaces_cdn_base_url(self) -> str:
         return self.do_spaces_cdn_base_url or self.spaces_cdn_base_url
+
+    @field_validator(
+        "auth_secret",
+        "do_spaces_key",
+        "do_spaces_secret",
+        "do_spaces_bucket",
+        "do_spaces_endpoint",
+        "do_spaces_cdn_base_url",
+        "spaces_key",
+        "spaces_secret",
+        mode="before",
+    )
+    @classmethod
+    def strip_env_quotes(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().strip('"').strip("'")
+        return value
 
     @field_validator("storage_backend")
     @classmethod
