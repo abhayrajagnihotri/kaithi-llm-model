@@ -48,7 +48,7 @@ echo ""
 
 APP_URL="${NEXT_PUBLIC_APP_URL:-}"
 if [ -z "$APP_URL" ] && [ -f .env ]; then
-  APP_URL="$(grep -E '^NEXT_PUBLIC_APP_URL=' .env | head -1 | cut -d= -f2- | tr -d '"'"'"' || true)"
+  APP_URL="$(grep -E '^NEXT_PUBLIC_APP_URL=' .env | head -1 | cut -d= -f2- | tr -d ' \"' || true)"
 fi
 if [ -z "$APP_URL" ] && [ -n "$PUBLIC_IP" ]; then
   APP_URL="http://${PUBLIC_IP}:3000"

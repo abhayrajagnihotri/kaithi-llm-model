@@ -133,7 +133,7 @@ fi
 # 6. Public URLs
 echo ""
 echo "--- URLs ---"
-APP_URL="$(grep -E '^NEXT_PUBLIC_APP_URL=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'"'"' || true)"
+APP_URL="$(grep -E '^NEXT_PUBLIC_APP_URL=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d ' \"' || true)"
 echo "  Signup:  ${APP_URL:-http://YOUR_IP:3000}/signup"
 echo "  API:     ${APP_URL%:3000}:8000/health"
 
