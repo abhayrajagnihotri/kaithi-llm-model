@@ -108,6 +108,19 @@ services:
       redis:
         condition: service_healthy
 
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/docker/Dockerfile.frontend
+      target: migrator
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   frontend:
     build:
       context: .

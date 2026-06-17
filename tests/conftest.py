@@ -98,6 +98,31 @@ def auth_token(monkeypatch) -> str:
 
 
 @pytest.fixture
+def admin_token(monkeypatch) -> str:
+    monkeypatch.setenv("AUTH_SECRET", "test-secret")
+    get_settings.cache_clear()
+    return jwt.encode(
+        {
+            "sub": "admin-1",
+            "name": "Admin User",
+            "email": "admin@example.com",
+            "role": "admin",
+        },
+        "test-secret",
+        algorithm="HS256",
+    )
+
+
+@pytest.fixture
+def admin_client(dataset_app, admin_token):
+    from fastapi.testclient import TestClient
+
+    client = TestClient(dataset_app)
+    client.cookies.set("kaithi_session", admin_token)
+    return client
+
+
+@pytest.fixture
 def dataset_app(db_session, temp_storage_root, monkeypatch):
     """Minimal FastAPI app with dataset routes only (no ML dependencies)."""
     from fastapi import FastAPI

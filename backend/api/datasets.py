@@ -19,6 +19,9 @@ from backend.api.schemas import (
     DatasetListResponse,
     DatasetStatisticsResponse,
     DatasetUploadResponse,
+    GeneratedDatasetResponse,
+    ProcessingQueueResponse,
+    ProcessingStatsResponse,
     dataset_to_detail,
 )
 
@@ -37,7 +40,7 @@ async def upload_dataset(
     file: UploadFile = File(..., description="Kaithi image or text file"),
     language: str = Form(default="kaithi"),
     kaithi_text: Optional[str] = Form(default=None, description="Optional Kaithi text transcript"),
-    hindi_text: str = Form(..., description="Required Hindi translation reference"),
+    hindi_text: Optional[str] = Form(default=None, description="Required Hindi translation reference"),
     user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
     content_length: Optional[int] = Header(default=None, alias="Content-Length"),
@@ -140,6 +143,61 @@ def admin_export_records(
         for dataset in service.list_exportable_datasets()
     ]
     return {"success": True, "records": records}
+
+
+@router.get(
+    "/admin/processing-queue",
+    response_model=ProcessingQueueResponse,
+    summary="Admin dashboard — processing queue counts (pending/processing/completed/failed)",
+)
+def admin_processing_queue(
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ProcessingQueueResponse:
+    service = DatasetService(db)
+    return ProcessingQueueResponse(success=True, **service.get_processing_queue())
+
+
+@router.get(
+    "/admin/processing-stats",
+    response_model=ProcessingStatsResponse,
+    summary="Admin dashboard — aggregated dataset statistics",
+)
+def admin_processing_stats(
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ProcessingStatsResponse:
+    service = DatasetService(db)
+    return ProcessingStatsResponse(success=True, **service.get_processing_statistics())
+
+
+@router.post(
+    "/admin/generate-training-dataset",
+    response_model=GeneratedDatasetResponse,
+    summary="Admin — build train/validation/test splits and upload to processed/datasets",
+)
+def admin_generate_training_dataset(
+    version: Optional[str] = Form(default=None),
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GeneratedDatasetResponse | JSONResponse:
+    service = DatasetService(db)
+    try:
+        generated = service.generate_training_dataset(version=version)
+    except ValueError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content=GeneratedDatasetResponse(
+                success=False, version="", error=str(exc)
+            ).model_dump(),
+        )
+    payload = generated.to_dict()
+    return GeneratedDatasetResponse(
+        success=True,
+        version=payload["version"],
+        counts=payload["counts"],
+        paths=payload["paths"],
+    )
 
 
 @router.get(

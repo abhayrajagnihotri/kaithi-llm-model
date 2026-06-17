@@ -20,6 +20,8 @@ FOLDER_UPLOADS = "kaithi-datasets/uploads"
 FOLDER_PROCESSED = "kaithi-datasets/processed"
 FOLDER_TRAINING_READY = "kaithi-datasets/training-ready"
 FOLDER_FAILED = "kaithi-datasets/failed"
+# Train/validation/test splits produced by the dataset generator.
+FOLDER_PROCESSED_DATASETS = "kaithi-datasets/processed/datasets"
 TRAINING_DATA_FILENAME = "training_data.jsonl"
 
 _SAFE_FILENAME = re.compile(r"[^a-zA-Z0-9._-]")

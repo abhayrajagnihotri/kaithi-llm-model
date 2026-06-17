@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # Upload limits
     max_upload_size_mb: int = Field(default=20, alias="MAX_UPLOAD_SIZE_MB")
 
+    # Dataset processing pipeline
+    min_quality_score: int = Field(default=70, alias="MIN_QUALITY_SCORE")
+
     # DigitalOcean Spaces — primary env names (DO_SPACES_*)
     do_spaces_key: str = Field(default="", alias="DO_SPACES_KEY")
     do_spaces_secret: str = Field(default="", alias="DO_SPACES_SECRET")

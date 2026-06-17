@@ -1,14 +1,30 @@
-"""Dataset processing pipeline — cleaning, formatting, training-ready promotion."""
+"""Dataset processing pipeline — orchestrates the per-record stages and promotes
+uploaded data to training-ready datasets.
+
+Flow:
+    download -> extract raw records -> run pipeline (unicode validation,
+    cleaning, duplicate detection, alignment, quality scoring) ->
+    write approved pairs as JSONL -> upload to training-ready -> update DB.
+"""
 
 from __future__ import annotations
 
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.models.dataset import Dataset, DatasetStatus
+from backend.config.settings import get_settings
+from backend.models.dataset import (
+    Dataset,
+    DatasetStatus,
+    ProcessingStatus,
+    ValidationStatus,
+)
+from backend.services.pipeline import pair_signature, run_pipeline
 from backend.services.storage import (
     FOLDER_FAILED,
     FOLDER_PROCESSED,
@@ -19,6 +35,8 @@ from backend.services.storage import (
 from backend.services.validation import TRAINING_INSTRUCTION
 
 logger = logging.getLogger(__name__)
+
+_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tiff", ".tif"}
 
 
 @dataclass(frozen=True)
@@ -37,57 +55,41 @@ class DatasetProcessor:
     def process(self, db: Session, dataset: Dataset, *, validation_score: float) -> ProcessResult:
         storage = get_storage_service()
 
+        dataset.processing_status = ProcessingStatus.PROCESSING.value
+        db.commit()
+
         if not storage.exists(dataset.file_path):
-            return ProcessResult(
-                success=False,
-                validation_score=validation_score,
-                metadata_json=None,
-                error_message="Uploaded file no longer exists in storage.",
-                file_url=None,
-                file_path=None,
-            )
+            return self._failure(validation_score, "Uploaded file no longer exists in storage.")
 
         try:
             raw_bytes = storage.download(dataset.file_path)
         except Exception as exc:
-            return ProcessResult(
-                success=False,
-                validation_score=validation_score,
-                metadata_json=None,
-                error_message=f"Failed to read stored file: {exc}",
-                file_url=None,
-                file_path=None,
-            )
-
-        cleaned = self._clean_content(raw_bytes, dataset.file_type, dataset.file_name)
-        if not cleaned.strip() and not dataset.file_type.startswith("image/"):
-            return ProcessResult(
-                success=False,
-                validation_score=validation_score,
-                metadata_json=None,
-                error_message="No valid samples found after cleaning.",
-                file_url=None,
-                file_path=None,
-            )
+            return self._failure(validation_score, f"Failed to read stored file: {exc}")
 
         metadata = self._read_upload_metadata(dataset)
-        kaithi_input, hindi_output = self._extract_training_pair(
-            cleaned,
-            dataset.file_type,
-            dataset.file_path,
-            metadata,
-        )
-        if not hindi_output.strip():
-            return ProcessResult(
-                success=False,
-                validation_score=validation_score,
-                metadata_json=None,
-                error_message="Hindi translation is required.",
-                file_url=None,
-                file_path=None,
-            )
+        raw_records = self._extract_raw_records(raw_bytes, dataset, metadata)
+        if not raw_records:
+            return self._failure(validation_score, "No records found in uploaded file.")
 
-        formatted = self._format_for_training(kaithi_input, hindi_output)
+        existing_signatures = self._load_existing_signatures(db, dataset)
+        threshold = get_settings().min_quality_score
+        report = run_pipeline(
+            raw_records,
+            existing_signatures=existing_signatures,
+            approval_threshold=threshold,
+        )
+
+        if not report.approved_pairs:
+            reason = self._summarize_rejections(report)
+            # Persist the computed quality so the dashboard reflects rejections.
+            dataset.quality_score = round(report.average_quality_score, 2)
+            dataset.validation_status = ValidationStatus.INVALID.value
+            db.commit()
+            return self._failure(round(report.average_quality_score / 100.0, 3), reason)
+
+        formatted = "\n".join(
+            json.dumps(pair, ensure_ascii=False) for pair in report.approved_pairs
+        )
 
         try:
             processed_url, processed_path = storage.move(
@@ -103,18 +105,21 @@ class DatasetProcessor:
             )
         except Exception as exc:
             self._mark_failed_storage(dataset, storage, str(exc))
-            return ProcessResult(
-                success=False,
-                validation_score=validation_score,
-                metadata_json=None,
-                error_message=str(exc),
-                file_url=None,
-                file_path=None,
-            )
+            return self._failure(validation_score, str(exc))
+
+        quality_score = round(report.average_quality_score, 2)
+        effective_score = round(quality_score / 100.0, 3)
 
         dataset.file_url = ready_url
         dataset.file_path = ready_path
-        dataset.validation_score = validation_score
+        dataset.validation_score = effective_score
+        dataset.quality_score = quality_score
+        dataset.validation_status = (
+            ValidationStatus.VALID.value if report.valid_records else ValidationStatus.INVALID.value
+        )
+        dataset.processing_status = ProcessingStatus.COMPLETED.value
+        dataset.processed_file_path = ready_path
+        dataset.processed_at = datetime.now(timezone.utc)
         dataset.metadata_json = json.dumps(
             {
                 **metadata,
@@ -123,6 +128,11 @@ class DatasetProcessor:
                 "training_record_path": ready_path,
                 "language": dataset.language,
                 "instruction": TRAINING_INSTRUCTION,
+                "pipeline_report": report.to_dict(),
+                "pair_signatures": [
+                    pair_signature(pair.get("input"), pair.get("output"))
+                    for pair in report.approved_pairs
+                ],
             },
             ensure_ascii=False,
         )
@@ -130,10 +140,17 @@ class DatasetProcessor:
         dataset.error_message = None
         db.commit()
 
-        logger.info("Dataset %s moved to READY_FOR_TRAINING", dataset.id)
+        logger.info(
+            "Dataset %s READY_FOR_TRAINING (records=%d valid=%d dup=%d quality=%.1f)",
+            dataset.id,
+            report.total_records,
+            report.valid_records,
+            report.duplicate_records,
+            quality_score,
+        )
         return ProcessResult(
             success=True,
-            validation_score=validation_score,
+            validation_score=effective_score,
             metadata_json=dataset.metadata_json,
             error_message=None,
             file_url=ready_url,
@@ -147,48 +164,134 @@ class DatasetProcessor:
         *,
         validation_score: float,
         error_message: str,
+        quality_score: float | None = None,
     ) -> None:
         storage = get_storage_service()
         self._mark_failed_storage(dataset, storage, error_message)
         dataset.status = DatasetStatus.FAILED
+        dataset.processing_status = ProcessingStatus.FAILED.value
+        dataset.validation_status = ValidationStatus.INVALID.value
         dataset.validation_score = validation_score
+        if quality_score is not None:
+            dataset.quality_score = round(quality_score, 2)
         dataset.error_message = error_message
+        dataset.processed_at = datetime.now(timezone.utc)
         db.commit()
         logger.warning("Dataset %s marked FAILED: %s", dataset.id, error_message)
 
+    # ------------------------------------------------------------------ helpers
+
     @staticmethod
-    def _clean_content(data: bytes, file_type: str, filename: str) -> str:
-        ext = f".{filename.rsplit('.', 1)[-1].lower()}" if "." in filename else ""
+    def _failure(validation_score: float, error_message: str) -> ProcessResult:
+        return ProcessResult(
+            success=False,
+            validation_score=validation_score,
+            metadata_json=None,
+            error_message=error_message,
+            file_url=None,
+            file_path=None,
+        )
 
-        if file_type.startswith("image/") or ext in {".png", ".jpg", ".jpeg", ".tiff", ".tif"}:
-            return f"image://{filename}"
+    @staticmethod
+    def _summarize_rejections(report) -> str:
+        if report.duplicate_records and report.duplicate_records == report.total_records:
+            return "All records are duplicates of previously processed data."
+        messages: list[str] = []
+        for result in report.results:
+            messages.extend(result.errors)
+        unique = list(dict.fromkeys(messages))
+        if unique:
+            return "No valid training pairs after processing: " + "; ".join(unique[:5])
+        return "No valid training pairs found after processing."
 
-        text = data.decode("utf-8", errors="replace")
+    def _load_existing_signatures(self, db: Session, dataset: Dataset) -> set[str]:
+        """Collect pair signatures from previously processed datasets for dedup."""
+        signatures: set[str] = set()
+        rows = db.scalars(
+            select(Dataset.metadata_json).where(
+                Dataset.id != dataset.id,
+                Dataset.metadata_json.is_not(None),
+                Dataset.status.in_(
+                    [DatasetStatus.READY_FOR_TRAINING, DatasetStatus.USED_FOR_TRAINING]
+                ),
+            )
+        )
+        for raw in rows:
+            if not raw:
+                continue
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            for sig in payload.get("pair_signatures", []) if isinstance(payload, dict) else []:
+                if isinstance(sig, str):
+                    signatures.add(sig)
+        return signatures
+
+    def _extract_raw_records(self, raw_bytes: bytes, dataset: Dataset, metadata: dict) -> list[dict]:
+        meta_kaithi = str(metadata.get("kaithi_text") or "").strip()
+        meta_hindi = str(metadata.get("hindi_text") or "").strip()
+        ext = self._extension(dataset.file_name)
+
+        if dataset.file_type.startswith("image/") or ext in _IMAGE_EXTENSIONS:
+            return [
+                {
+                    "kaithi_text": meta_kaithi or dataset.file_path,
+                    "hindi": meta_hindi,
+                }
+            ]
+
+        text = raw_bytes.decode("utf-8", errors="replace").strip()
+        records: list[dict] = []
 
         if ext == ".jsonl":
-            lines = []
             for line in text.splitlines():
                 stripped = line.strip()
                 if not stripped:
                     continue
                 try:
                     parsed = json.loads(stripped)
-                    if isinstance(parsed, dict):
-                        lines.append(json.dumps(parsed, ensure_ascii=False))
                 except json.JSONDecodeError:
                     continue
-            return "\n".join(lines)
-
-        if ext == ".json":
+                if isinstance(parsed, dict):
+                    records.append(self._merge_metadata(parsed, meta_kaithi, meta_hindi))
+        elif ext == ".json":
             try:
                 parsed = json.loads(text)
-                if isinstance(parsed, dict):
-                    return json.dumps(parsed, ensure_ascii=False)
             except json.JSONDecodeError:
-                return ""
-            return ""
+                parsed = None
+            if isinstance(parsed, list):
+                records = [
+                    self._merge_metadata(item, meta_kaithi, meta_hindi)
+                    for item in parsed
+                    if isinstance(item, dict)
+                ]
+            elif isinstance(parsed, dict):
+                records.append(self._merge_metadata(parsed, meta_kaithi, meta_hindi))
+        else:  # plain text — treat file content as Kaithi script
+            if text:
+                records.append(
+                    {"kaithi_script": text, "kaithi_text": meta_kaithi, "hindi": meta_hindi}
+                )
 
-        return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+        if not records and (meta_kaithi or meta_hindi):
+            records.append({"kaithi_text": meta_kaithi, "hindi": meta_hindi})
+        return records
+
+    @staticmethod
+    def _merge_metadata(record: dict, meta_kaithi: str, meta_hindi: str) -> dict:
+        merged = dict(record)
+        hindi_keys = ("hindi", "output", "hindi_translation", "translation", "target")
+        kaithi_text_keys = ("kaithi_text", "kaithi_transliteration", "transcript")
+        if meta_hindi and not any(merged.get(k) for k in hindi_keys):
+            merged["hindi"] = meta_hindi
+        if meta_kaithi and not any(merged.get(k) for k in kaithi_text_keys):
+            merged["kaithi_text"] = meta_kaithi
+        return merged
+
+    @staticmethod
+    def _extension(filename: str) -> str:
+        return f".{filename.rsplit('.', 1)[-1].lower()}" if "." in filename else ""
 
     @staticmethod
     def _read_upload_metadata(dataset: Dataset) -> dict:
@@ -199,58 +302,6 @@ class DatasetProcessor:
         except json.JSONDecodeError:
             return {}
         return payload if isinstance(payload, dict) else {}
-
-    @staticmethod
-    def _extract_training_pair(
-        cleaned: str,
-        file_type: str,
-        file_path: str,
-        metadata: dict,
-    ) -> tuple[str, str]:
-        kaithi_override = str(metadata.get("kaithi_text") or "").strip()
-        hindi_reference = str(metadata.get("hindi_text") or "").strip()
-
-        if cleaned.startswith("image://") or file_type.startswith("image/"):
-            kaithi_input = kaithi_override or file_path
-            return kaithi_input, hindi_reference
-
-        if cleaned.startswith("{"):
-            try:
-                record = json.loads(cleaned)
-            except json.JSONDecodeError:
-                return kaithi_override or cleaned, hindi_reference
-            if isinstance(record, dict):
-                kaithi = str(
-                    record.get("input")
-                    or record.get("kaithi")
-                    or record.get("kaithi_text")
-                    or record.get("source")
-                    or cleaned
-                )
-                hindi = str(
-                    record.get("output")
-                    or record.get("hindi")
-                    or record.get("hindi_translation")
-                    or record.get("translation")
-                    or record.get("target")
-                    or ""
-                )
-                return (
-                    kaithi_override or kaithi.strip(),
-                    hindi_reference or hindi.strip(),
-                )
-            return kaithi_override or cleaned, hindi_reference
-
-        return kaithi_override or cleaned, hindi_reference
-
-    @staticmethod
-    def _format_for_training(kaithi_input: str, hindi_output: str) -> str:
-        record = {
-            "instruction": TRAINING_INSTRUCTION,
-            "input": kaithi_input,
-            "output": hindi_output,
-        }
-        return json.dumps(record, ensure_ascii=False)
 
     @staticmethod
     def _mark_failed_storage(dataset: Dataset, storage, error_message: str) -> None:

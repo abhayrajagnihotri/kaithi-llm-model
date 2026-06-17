@@ -1,4 +1,11 @@
-"""Background dataset validation and processing tasks."""
+"""Background dataset validation and processing tasks.
+
+Worker flow:
+    DB lookup -> mark PROCESSING -> download from storage -> file validation
+    -> per-record pipeline (via DatasetProcessor) -> upload processed dataset
+    -> update DB status. Includes retry handling, structured logging, and
+    failure tracking.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +14,7 @@ import logging
 from sqlalchemy import select
 
 from backend.models.database import SessionLocal
-from backend.models.dataset import Dataset, DatasetStatus
+from backend.models.dataset import Dataset, DatasetStatus, ProcessingStatus
 from backend.services.processor import DatasetProcessor
 from backend.services.storage import StorageError, get_storage_service
 from backend.services.training_monitor import TrainingMonitorService
@@ -16,10 +23,16 @@ from backend.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
+MAX_RETRIES = 3
+RETRY_COUNTDOWN_SECONDS = 30
 
-@celery_app.task(name="datasets.process_dataset", bind=True, max_retries=3)
+
+@celery_app.task(name="datasets.process_dataset", bind=True, max_retries=MAX_RETRIES)
 def process_dataset_task(self, dataset_id: str) -> dict:
     """Validate, process, and promote a dataset after upload."""
+    attempt = self.request.retries + 1
+    logger.info("[dataset=%s] processing started (attempt %d/%d)", dataset_id, attempt, MAX_RETRIES + 1)
+
     db = SessionLocal()
     processor = DatasetProcessor()
     monitor = TrainingMonitorService()
@@ -27,13 +40,16 @@ def process_dataset_task(self, dataset_id: str) -> dict:
     try:
         dataset = db.get(Dataset, dataset_id)
         if dataset is None:
+            logger.error("[dataset=%s] not found — aborting", dataset_id)
             return {"success": False, "error": "Dataset not found"}
 
         dataset.status = DatasetStatus.PROCESSING
+        dataset.processing_status = ProcessingStatus.PROCESSING.value
         db.commit()
 
         storage = get_storage_service()
         if not storage.exists(dataset.file_path):
+            logger.warning("[dataset=%s] file missing in storage: %s", dataset_id, dataset.file_path)
             processor.mark_failed(
                 db,
                 dataset,
@@ -45,12 +61,8 @@ def process_dataset_task(self, dataset_id: str) -> dict:
         try:
             data = storage.download(dataset.file_path)
         except StorageError as exc:
-            processor.mark_failed(
-                db,
-                dataset,
-                validation_score=0.0,
-                error_message=str(exc),
-            )
+            logger.error("[dataset=%s] storage download failed: %s", dataset_id, exc)
+            processor.mark_failed(db, dataset, validation_score=0.0, error_message=str(exc))
             return {"success": False, "dataset_id": dataset_id, "error": str(exc)}
 
         existing_hashes = {
@@ -73,39 +85,53 @@ def process_dataset_task(self, dataset_id: str) -> dict:
         dataset.content_hash = validation.content_hash
 
         if not validation.passed:
+            logger.info(
+                "[dataset=%s] file validation failed (score=%.2f): %s",
+                dataset_id,
+                validation.score,
+                "; ".join(validation.errors),
+            )
             processor.mark_failed(
                 db,
                 dataset,
                 validation_score=validation.score,
                 error_message="; ".join(validation.errors),
             )
-            return {"success": False, "dataset_id": dataset_id, "errors": validation.errors}
+            return {"success": False, "dataset_id": dataset_id, "errors": list(validation.errors)}
 
         result = processor.process(db, dataset, validation_score=validation.score)
         if not result.success:
+            logger.info("[dataset=%s] pipeline rejected: %s", dataset_id, result.error_message)
             processor.mark_failed(
                 db,
                 dataset,
-                validation_score=validation.score,
+                validation_score=result.validation_score,
                 error_message=result.error_message or "Processing failed",
             )
             return {"success": False, "dataset_id": dataset_id, "error": result.error_message}
 
         job = monitor.evaluate(db)
+        logger.info("[dataset=%s] processing complete → READY_FOR_TRAINING", dataset_id)
         return {
             "success": True,
             "dataset_id": dataset_id,
             "status": DatasetStatus.READY_FOR_TRAINING.value,
+            "quality_score": dataset.quality_score,
             "training_job_id": job.id if job else None,
         }
     except Exception as exc:
-        logger.exception("Dataset task failed for %s", dataset_id)
+        logger.exception("[dataset=%s] task error on attempt %d: %s", dataset_id, attempt, exc)
         db.rollback()
         dataset = db.get(Dataset, dataset_id)
         if dataset:
             dataset.status = DatasetStatus.FAILED
-            dataset.error_message = str(exc)
+            dataset.processing_status = ProcessingStatus.FAILED.value
+            dataset.error_message = f"Processing error (attempt {attempt}): {exc}"
             db.commit()
-        raise self.retry(exc=exc, countdown=30) from exc
+        if self.request.retries < MAX_RETRIES:
+            logger.info("[dataset=%s] retrying in %ds", dataset_id, RETRY_COUNTDOWN_SECONDS)
+            raise self.retry(exc=exc, countdown=RETRY_COUNTDOWN_SECONDS) from exc
+        logger.error("[dataset=%s] exhausted retries — permanent failure", dataset_id)
+        return {"success": False, "dataset_id": dataset_id, "error": str(exc)}
     finally:
         db.close()

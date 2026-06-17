@@ -31,8 +31,12 @@ class DatasetItem(BaseModel):
     language: str
     status: str
     validation_score: Optional[float] = None
+    quality_score: Optional[float] = None
+    processing_status: Optional[str] = None
+    validation_status: Optional[str] = None
     storage_provider: str
     error_message: Optional[str] = None
+    processed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
@@ -59,6 +63,34 @@ class DatasetStatisticsResponse(BaseModel):
     error: Optional[str] = None
 
 
+class ProcessingQueueResponse(BaseModel):
+    success: bool = True
+    pending: int = 0
+    processing: int = 0
+    completed: int = 0
+    failed: int = 0
+    error: Optional[str] = None
+
+
+class ProcessingStatsResponse(BaseModel):
+    success: bool = True
+    total_datasets: int = 0
+    total_records: int = 0
+    valid_records: int = 0
+    rejected_records: int = 0
+    duplicate_records: int = 0
+    average_quality_score: float = 0.0
+    error: Optional[str] = None
+
+
+class GeneratedDatasetResponse(BaseModel):
+    success: bool = True
+    version: str
+    counts: dict = Field(default_factory=dict)
+    paths: dict = Field(default_factory=dict)
+    error: Optional[str] = None
+
+
 def dataset_to_detail(dataset: Dataset) -> DatasetItem:
     return DatasetItem(
         id=dataset.id,
@@ -75,8 +107,12 @@ def dataset_to_detail(dataset: Dataset) -> DatasetItem:
         language=dataset.language,
         status=dataset.status.value,
         validation_score=dataset.validation_score,
+        quality_score=dataset.quality_score,
+        processing_status=dataset.processing_status,
+        validation_status=dataset.validation_status,
         storage_provider=dataset.storage_provider,
         error_message=dataset.error_message,
+        processed_at=dataset.processed_at,
         created_at=dataset.created_at,
         updated_at=dataset.updated_at,
     )

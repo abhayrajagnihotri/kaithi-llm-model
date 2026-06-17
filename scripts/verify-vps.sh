@@ -22,22 +22,31 @@ warn() { echo -e "${YELLOW}!${NC} $1"; }
 
 ERRORS=0
 
+container_running() {
+  local service=$1
+  if $DC ps --status running 2>/dev/null | grep -qE "_${service}_"; then
+    return 0
+  fi
+  # docker-compose v1 has no --status flag
+  $DC ps 2>/dev/null | grep -qE "_${service}_.*Up"
+}
+
 echo "=== Kaithi VPS verification ==="
 echo ""
 
 # 1. Containers
 echo "--- Containers ---"
-if $DC ps --status running 2>/dev/null | grep -q api; then
+if container_running api; then
   pass "API container running"
 else
   fail "API container not running"
 fi
-if $DC ps --status running 2>/dev/null | grep -q frontend; then
+if container_running frontend; then
   pass "Frontend container running"
 else
   fail "Frontend container not running"
 fi
-if $DC ps --status running 2>/dev/null | grep -q worker; then
+if container_running worker; then
   pass "Worker container running"
 else
   fail "Worker container not running"

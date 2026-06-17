@@ -10,9 +10,18 @@ from fastapi import UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from datetime import datetime, timezone
+
 from backend.config.settings import get_settings
-from backend.models.dataset import Dataset, DatasetStatus
-from backend.services.storage import FOLDER_UPLOADS, StorageError, public_storage_reference, upload_file
+from backend.models.dataset import Dataset, DatasetStatus, ProcessingStatus
+from backend.services.pipeline import INSTRUCTION, generate_dataset
+from backend.services.storage import (
+    FOLDER_UPLOADS,
+    StorageError,
+    get_storage_service,
+    public_storage_reference,
+    upload_file,
+)
 from backend.services.validation import normalize_content_type, validate_upload_request
 from backend.workers.dataset_tasks import process_dataset_task
 
@@ -192,6 +201,97 @@ class DatasetService:
             "total_images": image_count,
             "total_text_files": text_count,
         }
+
+    def get_processing_queue(self) -> dict[str, int]:
+        """Admin dashboard — counts grouped by pipeline processing_status."""
+        rows = self._db.execute(
+            select(Dataset.processing_status, func.count()).group_by(Dataset.processing_status)
+        ).all()
+        counts = {status: count for status, count in rows}
+        return {
+            "pending": counts.get(ProcessingStatus.PENDING.value, 0),
+            "processing": counts.get(ProcessingStatus.PROCESSING.value, 0),
+            "completed": counts.get(ProcessingStatus.COMPLETED.value, 0),
+            "failed": counts.get(ProcessingStatus.FAILED.value, 0),
+        }
+
+    def get_processing_statistics(self) -> dict[str, float | int]:
+        """Admin dashboard — aggregated record-level pipeline statistics."""
+        datasets = list(self._db.scalars(select(Dataset)))
+        total_records = valid_records = rejected_records = duplicate_records = 0
+        score_sum = 0.0
+        score_count = 0
+
+        for dataset in datasets:
+            report = self._read_pipeline_report(dataset)
+            if report:
+                total_records += int(report.get("total_records", 0))
+                valid_records += int(report.get("valid_records", 0))
+                rejected_records += int(report.get("rejected_records", 0))
+                duplicate_records += int(report.get("duplicate_records", 0))
+            if dataset.quality_score is not None:
+                score_sum += dataset.quality_score
+                score_count += 1
+
+        return {
+            "total_datasets": len(datasets),
+            "total_records": total_records,
+            "valid_records": valid_records,
+            "rejected_records": rejected_records,
+            "duplicate_records": duplicate_records,
+            "average_quality_score": round(score_sum / score_count, 2) if score_count else 0.0,
+        }
+
+    def generate_training_dataset(self, version: str | None = None):
+        """Consolidate approved datasets into train/validation/test splits.
+
+        Downloads each training-ready JSONL, collects valid pairs, and writes
+        80/10/10 splits to object storage under ``processed/datasets/``.
+        """
+        storage = get_storage_service()
+        pairs: list[dict] = []
+
+        for dataset in self.list_exportable_datasets():
+            try:
+                raw = storage.download(dataset.file_path)
+            except StorageError as exc:
+                logger.warning("Skipping dataset %s during generation: %s", dataset.id, exc)
+                continue
+            for line in raw.decode("utf-8", errors="replace").splitlines():
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    record = json.loads(stripped)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(record, dict) and record.get("input") and record.get("output"):
+                    pairs.append(
+                        {
+                            "instruction": record.get("instruction") or INSTRUCTION,
+                            "input": record["input"],
+                            "output": record["output"],
+                        }
+                    )
+
+        if not pairs:
+            raise ValueError("No approved training pairs available to generate a dataset.")
+
+        version = version or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        return generate_dataset(pairs, version=version, storage=storage)
+
+    @staticmethod
+    def _read_pipeline_report(dataset: Dataset) -> dict | None:
+        if not dataset.metadata_json:
+            return None
+        try:
+            payload = json.loads(dataset.metadata_json)
+        except json.JSONDecodeError:
+            return None
+        if isinstance(payload, dict):
+            report = payload.get("pipeline_report")
+            return report if isinstance(report, dict) else None
+        return None
 
     def get_statistics(self, user_id: str | None = None) -> DatasetStatistics:
         query = select(Dataset.status, func.count()).group_by(Dataset.status)

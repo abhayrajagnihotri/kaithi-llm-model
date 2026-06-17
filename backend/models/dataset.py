@@ -21,6 +21,20 @@ class DatasetStatus(str, enum.Enum):
     USED_FOR_TRAINING = "USED_FOR_TRAINING"
 
 
+class ProcessingStatus(str, enum.Enum):
+    """Lifecycle of the dataset processing pipeline (for dashboard queue)."""
+
+    PENDING = "pending"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class ValidationStatus(str, enum.Enum):
+    VALID = "valid"
+    INVALID = "invalid"
+
+
 def _new_id() -> str:
     return str(uuid.uuid4())
 
@@ -47,6 +61,19 @@ class Dataset(Base):
     content_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Processing pipeline tracking fields.
+    processing_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+        index=True,
+    )
+    validation_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    quality_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    processed_file_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

@@ -26,8 +26,10 @@ class BuiltTrainingDataset:
     dataset_dir: Path
     train_path: Path
     validation_path: Path
+    test_path: Path
     train_count: int
     validation_count: int
+    test_count: int
     duplicate_removed: int
     invalid_removed: int
 
@@ -79,17 +81,19 @@ class TrainingDatasetBuilder:
         if not records:
             raise ValueError("No valid training records found after preparation.")
 
-        split_index = max(1, int(len(records) * (1 - config.validation_split)))
-        train_records = records[:split_index]
-        val_records = records[split_index:] or records[-1:]
+        train_records, val_records, test_records = self._split_records(
+            records, config.validation_split
+        )
 
         output_root = Path(config.training_output_root) / job.job_id / "training_dataset"
         output_root.mkdir(parents=True, exist_ok=True)
         train_path = output_root / "train.jsonl"
         validation_path = output_root / "validation.jsonl"
+        test_path = output_root / "test.jsonl"
 
         self._write_jsonl(train_path, train_records)
         self._write_jsonl(validation_path, val_records)
+        self._write_jsonl(test_path, test_records)
 
         snapshot_path = output_root / "dataset_snapshot.json"
         snapshot_path.write_text(
@@ -100,6 +104,7 @@ class TrainingDatasetBuilder:
                     "dataset_ids": dataset_ids,
                     "train_count": len(train_records),
                     "validation_count": len(val_records),
+                    "test_count": len(test_records),
                 },
                 indent=2,
             ),
@@ -108,10 +113,11 @@ class TrainingDatasetBuilder:
         job.dataset_snapshot_path = str(snapshot_path)
 
         logger.info(
-            "Built training dataset for %s: train=%d val=%d dup_removed=%d invalid=%d",
+            "Built training dataset for %s: train=%d val=%d test=%d dup_removed=%d invalid=%d",
             job.job_id,
             len(train_records),
             len(val_records),
+            len(test_records),
             duplicate_removed,
             invalid_removed,
         )
@@ -120,11 +126,35 @@ class TrainingDatasetBuilder:
             dataset_dir=output_root,
             train_path=train_path,
             validation_path=validation_path,
+            test_path=test_path,
             train_count=len(train_records),
             validation_count=len(val_records),
+            test_count=len(test_records),
             duplicate_removed=duplicate_removed,
             invalid_removed=invalid_removed,
         )
+
+    @staticmethod
+    def _split_records(
+        records: list[dict[str, str]], validation_split: float
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
+        """Split into train/validation/test.
+
+        Validation and test each receive ``validation_split`` of the data
+        (default 0.1 → 80/10/10). Validation always gets at least one record to
+        preserve evaluation; test receives the remainder.
+        """
+        total = len(records)
+        if total == 1:
+            return records, records[-1:], []
+
+        test_split = validation_split
+        train_end = max(1, int(total * (1 - validation_split - test_split)))
+        val_end = min(total, train_end + max(1, int(total * validation_split)))
+        train = records[:train_end]
+        val = records[train_end:val_end] or records[-1:]
+        test = records[val_end:]
+        return train, val, test
 
     @staticmethod
     def _parse_training_records(raw: bytes, dataset: Dataset) -> list[dict[str, str]]:

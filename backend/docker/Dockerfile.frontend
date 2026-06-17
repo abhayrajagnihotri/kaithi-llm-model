@@ -10,6 +10,12 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY web/ .
 RUN npx prisma generate && npm run build
 
+# Full node_modules for `prisma migrate deploy` (Prisma 6 CLI needs effect, etc.)
+FROM node:20-alpine AS migrator
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY web/prisma ./prisma
+
 FROM node:20-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
