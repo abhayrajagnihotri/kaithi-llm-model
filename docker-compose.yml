@@ -93,6 +93,27 @@ services:
       - ./data/storage:/app/data/storage
       - ./data/training:/app/data/training
 
+  # Optional: dedicated GPU training worker (polls for admin-created jobs).
+  # Start only on CUDA-capable hosts: docker-compose up -d gpu_worker
+  gpu_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    profiles: ["gpu"]
+    command: python -m backend.scripts.gpu_training_worker
+    env_file:
+      - .env
+    environment:
+      <<: *common-env
+      TRAINING_SIMULATION: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./data/storage:/app/data/storage
+      - ./data/training:/app/data/training
+
   beat:
     build:
       context: .

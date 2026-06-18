@@ -1,14 +1,17 @@
-"""Celery application factory with Beat schedule for training automation."""
+"""Celery application factory.
+
+Dataset processing tasks run on the general worker. GPU training tasks are
+dispatched only when an admin manually triggers POST /api/training/start —
+there is no scheduled or automatic training in the beat schedule.
+"""
 
 from __future__ import annotations
 
 from celery import Celery
 
 from backend.config.settings import get_settings
-from backend.config.training import get_training_config
 
 settings = get_settings()
-training_config = get_training_config()
 
 celery_app = Celery(
     "kaithi_worker",
@@ -17,6 +20,7 @@ celery_app = Celery(
     include=[
         "backend.workers.dataset_tasks",
         "backend.workers.training_tasks",
+        "backend.workers.gpu_training_tasks",
     ],
 )
 
@@ -28,10 +32,6 @@ celery_app.conf.update(
     enable_utc=True,
     task_track_started=True,
     worker_prefetch_multiplier=1,
-    beat_schedule={
-        "check-training-condition-hourly": {
-            "task": "training.check_condition",
-            "schedule": float(training_config.beat_interval_seconds),
-        },
-    },
+    # No automatic training schedule — training starts only via admin action.
+    beat_schedule={},
 )

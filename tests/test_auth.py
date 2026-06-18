@@ -35,9 +35,10 @@ def test_admin_training_start_requires_admin(db_session, auth_token, monkeypatch
     client = TestClient(app)
 
     client.cookies.set("kaithi_session", auth_token)
-    denied = client.post("/api/training/start")
+    denied = client.post("/api/training/start", json={"model_name": "test"})
     assert denied.status_code == 403
 
     client.cookies.set("kaithi_session", admin_token)
-    allowed = client.post("/api/training/start")
-    assert allowed.status_code == 200
+    allowed = client.post("/api/training/start", json={"model_name": "test"})
+    # Admin passes auth; missing dataset_version yields 400 (not 403).
+    assert allowed.status_code == 400

@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 const navItems = [
   { href: "/admin", label: "Overview", exact: true },
   { href: "/admin/uploads", label: "Dataset Pipeline" },
+  { href: "/admin/datasets", label: "Datasets" },
+  { href: "/admin/training", label: "Training" },
   { href: "/admin/export", label: "Export" },
 ];
 

@@ -22,6 +22,7 @@ FOLDER_TRAINING_READY = "kaithi-datasets/training-ready"
 FOLDER_FAILED = "kaithi-datasets/failed"
 # Train/validation/test splits produced by the dataset generator.
 FOLDER_PROCESSED_DATASETS = "kaithi-datasets/processed/datasets"
+FOLDER_MODELS = "kaithi-models"
 TRAINING_DATA_FILENAME = "training_data.jsonl"
 
 _SAFE_FILENAME = re.compile(r"[^a-zA-Z0-9._-]")
@@ -320,6 +321,56 @@ def upload_file(
         folder=folder,
     )
     return file_url, file_path, storage.provider_name
+
+
+def upload_directory(local_dir: str | Path, storage_prefix: str) -> str:
+    """Upload all files under *local_dir* preserving relative paths.
+
+    Returns the storage prefix (e.g. ``kaithi-models/kaithi-llm-v1/job_001``).
+    """
+    root = Path(local_dir)
+    if not root.is_dir():
+        raise StorageError(f"Checkpoint directory not found: {local_dir}")
+
+    storage = get_storage_service()
+    prefix = storage_prefix.strip("/")
+
+    for file_path in sorted(root.rglob("*")):
+        if not file_path.is_file():
+            continue
+        rel = file_path.relative_to(root).as_posix()
+        object_key = f"{prefix}/{rel}"
+        content_type = "application/octet-stream"
+        if file_path.suffix == ".json":
+            content_type = "application/json"
+        elif file_path.suffix == ".jsonl":
+            content_type = "application/x-ndjson"
+
+        if isinstance(storage, LocalStorageService):
+            dest = storage._absolute_path(object_key)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(file_path.read_bytes())
+        elif isinstance(storage, SpacesStorageService):
+            try:
+                storage._client.put_object(
+                    Bucket=storage._bucket,
+                    Key=object_key,
+                    Body=file_path.read_bytes(),
+                    ContentType=content_type,
+                    ACL="private",
+                )
+            except (BotoCoreError, ClientError) as exc:
+                raise StorageError(_classify_boto_error(exc, "upload")) from exc
+        else:
+            storage.upload(
+                data=file_path.read_bytes(),
+                filename=rel.replace("/", "__"),
+                content_type=content_type,
+                folder=prefix,
+            )
+
+    logger.info("Uploaded checkpoint directory → %s", prefix)
+    return prefix
 
 
 def delete_file(file_path: str) -> None:

@@ -8,6 +8,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from backend.models.dataset import Dataset
+from backend.models.dataset_version import DatasetVersion
 from backend.services.storage import public_storage_reference
 
 
@@ -89,6 +90,77 @@ class GeneratedDatasetResponse(BaseModel):
     counts: dict = Field(default_factory=dict)
     paths: dict = Field(default_factory=dict)
     error: Optional[str] = None
+
+
+class DatasetVersionItem(BaseModel):
+    id: str
+    name: str
+    description: Optional[str] = None
+    version: str
+    status: str
+    total_records: int
+    valid_records: int
+    rejected_records: int
+    duplicate_records: int
+    quality_score: Optional[float] = None
+    storage_path: str
+    train_count: int
+    validation_count: int
+    test_count: int
+    created_by: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DatasetVersionListResponse(BaseModel):
+    success: bool = True
+    versions: list[DatasetVersionItem] = Field(default_factory=list)
+    error: Optional[str] = None
+
+
+class DatasetVersionDetailResponse(BaseModel):
+    success: bool = True
+    version: DatasetVersionItem
+    source_upload_ids: list[str] = Field(default_factory=list)
+    download_links: dict = Field(default_factory=dict)
+    error: Optional[str] = None
+
+
+class DatasetVersionStatsResponse(BaseModel):
+    success: bool = True
+    total_versions: int = 0
+    ready_versions: int = 0
+    draft_versions: int = 0
+    average_quality_score: float = 0.0
+    error: Optional[str] = None
+
+
+class DatasetVersionCreateResponse(BaseModel):
+    success: bool = True
+    version: Optional[DatasetVersionItem] = None
+    error: Optional[str] = None
+
+
+def dataset_version_to_item(version: DatasetVersion) -> DatasetVersionItem:
+    return DatasetVersionItem(
+        id=version.id,
+        name=version.name,
+        description=version.description,
+        version=version.version,
+        status=version.status.value,
+        total_records=version.total_records,
+        valid_records=version.valid_records,
+        rejected_records=version.rejected_records,
+        duplicate_records=version.duplicate_records,
+        quality_score=version.quality_score,
+        storage_path=version.storage_path,
+        train_count=version.train_count,
+        validation_count=version.validation_count,
+        test_count=version.test_count,
+        created_by=version.created_by,
+        created_at=version.created_at,
+        updated_at=version.updated_at,
+    )
 
 
 def dataset_to_detail(dataset: Dataset) -> DatasetItem:

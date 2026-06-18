@@ -57,13 +57,30 @@ class Settings(BaseSettings):
     # Training automation
     training_threshold: int = Field(default=500, alias="TRAINING_THRESHOLD")
     min_validation_score: float = Field(default=85.0, alias="MIN_VALIDATION_SCORE")
-    training_enabled: bool = Field(default=True, alias="TRAINING_ENABLED")
+    training_enabled: bool = Field(default=False, alias="TRAINING_ENABLED")
     model_name: str = Field(default="kaithi-hindi-llama", alias="MODEL_NAME")
     model_version: str = Field(default="1.0.0", alias="MODEL_VERSION")
     training_simulation: bool = Field(default=True, alias="TRAINING_SIMULATION")
     training_output_root: str = Field(default="./data/training", alias="TRAINING_OUTPUT_ROOT")
     training_validation_split: float = Field(default=0.1, alias="TRAINING_VALIDATION_SPLIT")
     training_beat_interval_seconds: int = Field(default=3600, alias="TRAINING_BEAT_INTERVAL_SECONDS")
+
+    # Fine-tuning defaults (overridable per job via POST /training/start)
+    base_model_name: str = Field(
+        default="TinyLlama/TinyLlama-1.1B-Chat-v1.0", alias="BASE_MODEL_NAME"
+    )
+    training_epochs: int = Field(default=3, alias="TRAINING_EPOCHS")
+    training_batch_size: int = Field(default=4, alias="TRAINING_BATCH_SIZE")
+    training_learning_rate: float = Field(default=0.0002, alias="TRAINING_LEARNING_RATE")
+    training_max_seq_length: int = Field(default=512, alias="TRAINING_MAX_SEQ_LENGTH")
+    lora_rank: int = Field(default=8, alias="LORA_RANK")
+    lora_alpha: int = Field(default=16, alias="LORA_ALPHA")
+    lora_dropout: float = Field(default=0.05, alias="LORA_DROPOUT")
+    use_qlora: bool = Field(default=True, alias="USE_QLORA")
+    training_gradient_accumulation_steps: int = Field(
+        default=4, alias="TRAINING_GRADIENT_ACCUMULATION_STEPS"
+    )
+    gpu_worker_poll_seconds: int = Field(default=30, alias="GPU_WORKER_POLL_SECONDS")
 
     # Production inference
     inference_simulation: bool = Field(default=True, alias="INFERENCE_SIMULATION")

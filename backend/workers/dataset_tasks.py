@@ -17,7 +17,6 @@ from backend.models.database import SessionLocal
 from backend.models.dataset import Dataset, DatasetStatus, ProcessingStatus
 from backend.services.processor import DatasetProcessor
 from backend.services.storage import StorageError, get_storage_service
-from backend.services.training_monitor import TrainingMonitorService
 from backend.services.validation import validate_dataset_file
 from backend.workers.celery_app import celery_app
 
@@ -35,7 +34,6 @@ def process_dataset_task(self, dataset_id: str) -> dict:
 
     db = SessionLocal()
     processor = DatasetProcessor()
-    monitor = TrainingMonitorService()
 
     try:
         dataset = db.get(Dataset, dataset_id)
@@ -110,14 +108,12 @@ def process_dataset_task(self, dataset_id: str) -> dict:
             )
             return {"success": False, "dataset_id": dataset_id, "error": result.error_message}
 
-        job = monitor.evaluate(db)
         logger.info("[dataset=%s] processing complete → READY_FOR_TRAINING", dataset_id)
         return {
             "success": True,
             "dataset_id": dataset_id,
             "status": DatasetStatus.READY_FOR_TRAINING.value,
             "quality_score": dataset.quality_score,
-            "training_job_id": job.id if job else None,
         }
     except Exception as exc:
         logger.exception("[dataset=%s] task error on attempt %d: %s", dataset_id, attempt, exc)

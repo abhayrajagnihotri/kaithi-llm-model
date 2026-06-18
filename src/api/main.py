@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.api.dataset_versions import router as dataset_versions_router
 from backend.api.datasets import router as datasets_router
 from backend.api.model import router as model_router
 from backend.api.training import router as training_router
@@ -135,6 +136,7 @@ def create_app() -> FastAPI:
     application.include_router(ocr_router)
     application.include_router(translate_router)
     application.include_router(datasets_router, prefix="/api")
+    application.include_router(dataset_versions_router, prefix="/api")
     application.include_router(training_router, prefix="/api")
     application.include_router(translate_prod_router, prefix="/api")
     application.include_router(model_router, prefix="/api")

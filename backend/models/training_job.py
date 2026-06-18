@@ -14,19 +14,31 @@ from backend.models.database import Base
 
 
 class TrainingJobStatus(str, enum.Enum):
+    # Lifecycle: CREATED(queued) -> DATASET_PREPARATION -> LOADING_MODEL
+    #            -> TRAINING_RUNNING -> EVALUATION -> COMPLETED.
+    # Terminal: FAILED / CANCELLED.
     CREATED = "CREATED"
     DATASET_PREPARATION = "DATASET_PREPARATION"
+    LOADING_MODEL = "LOADING_MODEL"
     TRAINING_RUNNING = "TRAINING_RUNNING"
     EVALUATION = "EVALUATION"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
 
 
 ACTIVE_TRAINING_STATUSES = {
     TrainingJobStatus.CREATED,
     TrainingJobStatus.DATASET_PREPARATION,
+    TrainingJobStatus.LOADING_MODEL,
     TrainingJobStatus.TRAINING_RUNNING,
     TrainingJobStatus.EVALUATION,
+}
+
+TERMINAL_TRAINING_STATUSES = {
+    TrainingJobStatus.COMPLETED,
+    TrainingJobStatus.FAILED,
+    TrainingJobStatus.CANCELLED,
 }
 
 
@@ -49,8 +61,23 @@ class TrainingJob(Base):
     )
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     training_logs: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     model_version: Mapped[str] = mapped_column(String(64), nullable=False, default="1.0.0")
+
+    # Foundation fields for explicit (admin-created) training jobs.
+    model_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    training_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="fine_tune", server_default="fine_tune"
+    )
+    checkpoint_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    dataset_version_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    training_config_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    current_step: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    total_steps: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     accuracy_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     progress: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

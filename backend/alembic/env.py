@@ -7,7 +7,12 @@ from sqlalchemy import engine_from_config, pool
 
 from backend.config.settings import get_settings
 from backend.models.database import Base
-from backend.models import dataset, model_registry, training_job  # noqa: F401
+from backend.models import (  # noqa: F401
+    dataset,
+    dataset_version,
+    model_registry,
+    training_job,
+)
 
 config = context.config
 if config.config_file_name is not None:

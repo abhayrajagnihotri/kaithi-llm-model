@@ -49,11 +49,15 @@ class TrainingMonitorService:
         return active_count > 0
 
     def check_training_condition(self, db: Session) -> dict:
-        """Evaluate whether a new training job should be created."""
+        """Return training readiness statistics only.
+
+        Automatic job creation is disabled. Training jobs are created and
+        dispatched exclusively via the admin ``POST /api/training/start`` endpoint.
+        """
         config = get_training_config()
         eligible = self.count_eligible_datasets(db)
 
-        result = {
+        return {
             "training_enabled": config.enabled,
             "eligible_datasets": eligible,
             "threshold": config.threshold,
@@ -63,31 +67,8 @@ class TrainingMonitorService:
             "lock_held": get_training_lock().is_locked(),
             "job_created": False,
             "job_id": None,
+            "auto_training_disabled": True,
         }
-
-        if not config.enabled:
-            logger.info("Training automation disabled — skipping monitor check.")
-            return result
-
-        if not result["threshold_met"]:
-            logger.info(
-                "Training threshold not met (%d/%d eligible datasets).",
-                eligible,
-                config.threshold,
-            )
-            return result
-
-        if result["active_job_exists"] or result["lock_held"]:
-            logger.info("Active training job or lock exists — skipping auto-trigger.")
-            return result
-
-        job = self.create_training_job(db)
-        if job:
-            result["job_created"] = True
-            result["job_id"] = job.id
-            self._dispatch_training(job.id)
-
-        return result
 
     def create_training_job(self, db: Session) -> TrainingJob | None:
         """Create a training job and snapshot eligible datasets."""
@@ -149,11 +130,8 @@ class TrainingMonitorService:
         return job
 
     def evaluate(self, db: Session) -> TrainingJob | None:
-        """Backward-compatible hook used after dataset processing."""
-        result = self.check_training_condition(db)
-        if not result["job_created"] or not result["job_id"]:
-            return None
-        return db.get(TrainingJob, result["job_id"])
+        """Backward-compatible hook — automatic training is disabled."""
+        return None
 
     @staticmethod
     def _dispatch_training(job_db_id: str) -> None:

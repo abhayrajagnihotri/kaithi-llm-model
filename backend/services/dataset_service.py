@@ -242,21 +242,23 @@ class DatasetService:
             "average_quality_score": round(score_sum / score_count, 2) if score_count else 0.0,
         }
 
-    def generate_training_dataset(self, version: str | None = None):
-        """Consolidate approved datasets into train/validation/test splits.
+    def collect_approved_pairs(self) -> tuple[list[dict], list[str]]:
+        """Download approved datasets and collect valid training pairs.
 
-        Downloads each training-ready JSONL, collects valid pairs, and writes
-        80/10/10 splits to object storage under ``processed/datasets/``.
+        Returns ``(pairs, source_dataset_ids)`` where source ids are the
+        datasets that contributed at least one valid pair.
         """
         storage = get_storage_service()
         pairs: list[dict] = []
+        source_ids: list[str] = []
 
         for dataset in self.list_exportable_datasets():
             try:
                 raw = storage.download(dataset.file_path)
             except StorageError as exc:
-                logger.warning("Skipping dataset %s during generation: %s", dataset.id, exc)
+                logger.warning("Skipping dataset %s during collection: %s", dataset.id, exc)
                 continue
+            contributed = False
             for line in raw.decode("utf-8", errors="replace").splitlines():
                 stripped = line.strip()
                 if not stripped:
@@ -273,12 +275,56 @@ class DatasetService:
                             "output": record["output"],
                         }
                     )
+                    contributed = True
+            if contributed:
+                source_ids.append(dataset.id)
 
+        return pairs, source_ids
+
+    def aggregate_source_stats(self, source_ids: list[str]) -> dict[str, float | int]:
+        """Aggregate pipeline record stats across the given source datasets."""
+        if not source_ids:
+            return {
+                "total_records": 0,
+                "valid_records": 0,
+                "rejected_records": 0,
+                "duplicate_records": 0,
+                "quality_score": 0.0,
+            }
+        datasets = list(self._db.scalars(select(Dataset).where(Dataset.id.in_(source_ids))))
+        total = valid = rejected = duplicate = 0
+        score_sum = 0.0
+        score_count = 0
+        for dataset in datasets:
+            report = self._read_pipeline_report(dataset)
+            if report:
+                total += int(report.get("total_records", 0))
+                valid += int(report.get("valid_records", 0))
+                rejected += int(report.get("rejected_records", 0))
+                duplicate += int(report.get("duplicate_records", 0))
+            if dataset.quality_score is not None:
+                score_sum += dataset.quality_score
+                score_count += 1
+        return {
+            "total_records": total,
+            "valid_records": valid,
+            "rejected_records": rejected,
+            "duplicate_records": duplicate,
+            "quality_score": round(score_sum / score_count, 2) if score_count else 0.0,
+        }
+
+    def generate_training_dataset(self, version: str | None = None):
+        """Consolidate approved datasets into train/validation/test splits.
+
+        Downloads each training-ready JSONL, collects valid pairs, and writes
+        80/10/10 splits to object storage under ``processed/datasets/``.
+        """
+        pairs, _ = self.collect_approved_pairs()
         if not pairs:
             raise ValueError("No approved training pairs available to generate a dataset.")
 
         version = version or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-        return generate_dataset(pairs, version=version, storage=storage)
+        return generate_dataset(pairs, version=version, storage=get_storage_service())
 
     @staticmethod
     def _read_pipeline_report(dataset: Dataset) -> dict | None:
