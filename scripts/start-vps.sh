@@ -78,6 +78,11 @@ $DC up -d postgres redis
 echo "→ Waiting for PostgreSQL..."
 wait_for_postgres || true
 
+echo "→ Syncing PostgreSQL password for Docker services..."
+$DC exec -T postgres psql -U postgres -d kaithi_ai -c \
+  "ALTER USER postgres WITH PASSWORD 'postgres';" >/dev/null 2>&1 || \
+  echo "  (password sync skipped — postgres not ready)"
+
 echo "→ Starting api, worker, and beat..."
 $DC up -d api worker beat
 
