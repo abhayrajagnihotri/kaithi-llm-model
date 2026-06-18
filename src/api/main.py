@@ -11,6 +11,9 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.api.model_registry import router as model_registry_router
+from backend.api.evaluation import router as evaluation_router
+from backend.api.admin_users import router as admin_users_router
 from backend.api.dataset_versions import router as dataset_versions_router
 from backend.api.datasets import router as datasets_router
 from backend.api.model import router as model_router
@@ -72,14 +75,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     from src.api.dependencies.providers import get_ocr_service, get_translation_service
 
-    if settings.storage_backend == "spaces":
+    if settings.resolved_storage_backend == "s3":
         from backend.services.storage import StorageError, check_storage_connection
 
         try:
             check_storage_connection()
-            logger.info("DigitalOcean Spaces connection verified.")
+            logger.info("Object storage connection verified.")
         except StorageError as exc:
-            logger.error("DigitalOcean Spaces connection failed: %s", exc)
+            logger.error("Object storage connection failed: %s", exc)
 
     try:
         get_ocr_service().load()
@@ -135,6 +138,9 @@ def create_app() -> FastAPI:
     application.include_router(health_router)
     application.include_router(ocr_router)
     application.include_router(translate_router)
+    application.include_router(model_registry_router, prefix="/api")
+    application.include_router(evaluation_router, prefix="/api")
+    application.include_router(admin_users_router, prefix="/api")
     application.include_router(datasets_router, prefix="/api")
     application.include_router(dataset_versions_router, prefix="/api")
     application.include_router(training_router, prefix="/api")

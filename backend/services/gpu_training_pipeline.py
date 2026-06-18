@@ -5,8 +5,9 @@ Flow:
         → DATASET_PREPARATION  (download dataset version from Spaces)
         → LOADING_MODEL        (load tokenizer + base model + LoRA)
         → TRAINING_RUNNING     (LoRA/QLoRA fine-tuning)
-        → EVALUATION           (validation metrics)
-        → COMPLETED            (upload checkpoint to Spaces)
+        → COMPLETED            (upload checkpoint to Spaces, register as TRAINED)
+
+Evaluation is admin-triggered separately via POST /api/evaluation/start.
 """
 
 from __future__ import annotations
@@ -22,10 +23,10 @@ from sqlalchemy.orm import Session
 
 from backend.config.training import FineTuneConfig, get_training_config
 from backend.models.dataset_version import DatasetVersion
+from backend.models.model_registry import ModelRegistryStatus
 from backend.models.training_job import TrainingJob, TrainingJobStatus
 from backend.services.gpu_environment import detect_gpu
 from backend.services.lora_trainer import LoRATrainer
-from backend.services.model_evaluator import ModelEvaluator
 from backend.services.model_registry_service import ModelRegistryService
 from backend.services.storage import FOLDER_MODELS, StorageError, get_storage_service, upload_directory
 from backend.services.training_lock import get_training_lock
@@ -36,7 +37,6 @@ logger = logging.getLogger(__name__)
 class GpuTrainingPipelineService:
     def __init__(self) -> None:
         self._trainer = LoRATrainer()
-        self._evaluator = ModelEvaluator()
         self._registry = ModelRegistryService()
 
     def run(self, db: Session, job_db_id: str) -> dict:
@@ -107,27 +107,12 @@ class GpuTrainingPipelineService:
 
             job.total_steps = train_result.total_steps
             self._append_log(job, train_result.logs)
-            self._set_status(job, TrainingJobStatus.EVALUATION, 80.0)
-            db.commit()
-
-            evaluation = self._evaluator.evaluate(
-                validation_path=str(val_path),
-                output_dir=str(model_output.parent / "evaluation"),
-                model_output_path=train_result.output_path,
-            )
-            job.accuracy_score = evaluation.accuracy_score
-            job.evaluation_report_path = evaluation.report_path
-            self._append_log(
-                job,
-                f"Evaluation — accuracy={evaluation.accuracy_score}, "
-                f"CER={evaluation.cer}, WER={evaluation.wer}",
-            )
             db.commit()
 
             storage_path = self._upload_checkpoint(
                 checkpoint_dir=Path(train_result.output_path),
                 model_name=model_name,
-                job_id=job.job_id,
+                version=job.model_version,
             )
             job.checkpoint_path = storage_path
             job.output_model_path = storage_path
@@ -138,11 +123,15 @@ class GpuTrainingPipelineService:
                 job,
                 model_name=model_name,
                 promote_to_production=False,
+                status=ModelRegistryStatus.TRAINED,
             )
 
             self._set_status(job, TrainingJobStatus.COMPLETED, 100.0)
             job.completed_at = datetime.now(timezone.utc)
-            self._append_log(job, "Training job completed successfully.")
+            self._append_log(
+                job,
+                "Training completed. Model registered as TRAINED — run admin evaluation separately.",
+            )
             db.commit()
             get_training_lock().release(job.id)
 
@@ -200,8 +189,8 @@ class GpuTrainingPipelineService:
         return train_local, val_local
 
     @staticmethod
-    def _upload_checkpoint(*, checkpoint_dir: Path, model_name: str, job_id: str) -> str:
-        storage_prefix = f"{FOLDER_MODELS}/{model_name}/{job_id}"
+    def _upload_checkpoint(*, checkpoint_dir: Path, model_name: str, version: str) -> str:
+        storage_prefix = f"{FOLDER_MODELS}/{model_name}/{version}"
         if not any(checkpoint_dir.rglob("*")):
             raise RuntimeError("No checkpoint files to upload.")
         return upload_directory(checkpoint_dir, storage_prefix)

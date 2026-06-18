@@ -70,5 +70,5 @@ def test_rollback_model(db_session, monkeypatch):
 
     rolled_back = service.rollback_model(db_session)
     assert rolled_back.version == "1.0.0"
-    assert rolled_back.status == ModelRegistryStatus.PRODUCTION
+    assert rolled_back.status == ModelRegistryStatus.DEPLOYED
     assert service._server.get_version_info().version == "1.0.0"

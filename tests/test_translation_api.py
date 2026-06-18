@@ -15,6 +15,11 @@ from backend.api.translate_prod import (
     get_production_translation_service,
     router as translate_router,
 )
+from backend.models.database import get_db
+from backend.models.model_registry import ModelRegistryStatus
+from backend.models.training_job import TrainingJob, TrainingJobStatus
+from backend.services.model_lifecycle_service import ModelLifecycleService
+from backend.services.model_registry_service import ModelRegistryService
 from backend.services.model_server import get_model_server, reset_model_server
 from backend.services.translation_service import ProductionTranslationService
 
@@ -31,9 +36,39 @@ def _reset(monkeypatch):
     reset_model_server()
 
 
+def _seed_deployed_model(db_session, temp_storage_root):
+    prefix = "kaithi-models/kaithi-llm-v1/1.0.0"
+    checkpoint_dir = temp_storage_root / prefix
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    (checkpoint_dir / "config.json").write_text("{}", encoding="utf-8")
+
+    job = TrainingJob(
+        job_id="training_job_prod_api",
+        dataset_count=2,
+        dataset_version="ds-v1",
+        status=TrainingJobStatus.COMPLETED,
+        model_version="1.0.0",
+        output_model_path=prefix,
+    )
+    db_session.add(job)
+    db_session.commit()
+    model = ModelRegistryService().register_from_job(
+        db_session,
+        job,
+        model_name="kaithi-llm-v1",
+        status=ModelRegistryStatus.EVALUATION_COMPLETED,
+    )
+    model.evaluation_report_path = "report.json"
+    db_session.commit()
+    approved = ModelLifecycleService().approve_model(db_session, model.id)
+    ModelLifecycleService().deploy_model(db_session, approved.id)
+
+
 @pytest.fixture
-def prod_app(db_session, monkeypatch):
+def prod_app(db_session, temp_storage_root, monkeypatch):
     from backend.models.database import get_db
+
+    _seed_deployed_model(db_session, temp_storage_root)
 
     allowed_types = {
         "image/jpeg",
@@ -61,9 +96,7 @@ def prod_app(db_session, monkeypatch):
         yield db_session
 
     def override_translation_service():
-        service = ProductionTranslationService(ocr_service=mock_ocr)
-        get_model_server().load_model(version="1.0.0")
-        return service
+        return ProductionTranslationService(ocr_service=mock_ocr)
 
     app = FastAPI()
     app.include_router(translate_router, prefix="/api")
@@ -71,7 +104,6 @@ def prod_app(db_session, monkeypatch):
     app.dependency_overrides[get_current_user] = override_user
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_production_translation_service] = override_translation_service
-    get_model_server().load_model(version="1.0.0")
     return app
 
 

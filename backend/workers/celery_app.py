@@ -21,6 +21,7 @@ celery_app = Celery(
         "backend.workers.dataset_tasks",
         "backend.workers.training_tasks",
         "backend.workers.gpu_training_tasks",
+        "backend.workers.evaluation_tasks",
     ],
 )
 

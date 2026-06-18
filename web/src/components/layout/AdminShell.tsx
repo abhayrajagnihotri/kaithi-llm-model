@@ -12,9 +12,12 @@ import { cn } from "@/lib/utils";
 
 const navItems = [
   { href: "/admin", label: "Overview", exact: true },
+  { href: "/admin/users", label: "Registered Users" },
   { href: "/admin/uploads", label: "Dataset Pipeline" },
   { href: "/admin/datasets", label: "Datasets" },
   { href: "/admin/training", label: "Training" },
+  { href: "/admin/evaluation", label: "Evaluation" },
+  { href: "/admin/models", label: "Models" },
   { href: "/admin/export", label: "Export" },
 ];
 

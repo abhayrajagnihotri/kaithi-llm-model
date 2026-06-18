@@ -75,9 +75,9 @@ def test_spaces_upload_uses_private_reference(monkeypatch):
             folder="kaithi-datasets/uploads",
         )
 
-    assert provider == "spaces"
+    assert provider == "s3"
     assert file_path.startswith("kaithi-datasets/uploads/")
-    assert file_url.startswith("spaces://test-bucket/")
+    assert file_url.startswith("s3://test-bucket/")
     mock_client.put_object.assert_called_once()
     put_kwargs = mock_client.put_object.call_args.kwargs
     assert put_kwargs["Bucket"] == "test-bucket"
@@ -101,7 +101,7 @@ def test_spaces_invalid_credentials(monkeypatch):
     with patch("backend.services.storage.boto3.client", return_value=mock_client):
         storage = get_storage_service()
         mock_client.list_objects_v2.side_effect = error
-        with pytest.raises(StorageError, match="Invalid DigitalOcean Spaces credentials"):
+        with pytest.raises(StorageError, match="Invalid object storage credentials"):
             storage.check_connection()
 
 

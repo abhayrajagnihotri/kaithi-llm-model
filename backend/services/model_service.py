@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.config.settings import get_settings
-from backend.models.model_registry import ModelRegistry, ModelRegistryStatus
+from backend.models.model_registry import (
+    ACTIVE_DEPLOYED_STATUSES,
+    ModelRegistry,
+    ModelRegistryStatus,
+)
 from backend.services.model_registry_service import ModelRegistryService
 from backend.services.model_server import get_model_server
 
@@ -24,26 +29,20 @@ class ModelService:
         self._server = get_model_server()
 
     def bootstrap_from_registry(self, db: Session) -> Optional[ModelRegistry]:
-        """Load the current PRODUCTION model from registry at startup."""
+        """Load the current deployed model from registry at startup."""
         settings = get_settings()
-        entry = self._registry.get_production_model(db, settings.model_name)
+        entry = self._registry.get_deployed_model(db, settings.model_name)
         if entry is None:
-            logger.info("No production model in registry — loading default configuration.")
+            logger.info("No deployed model in registry — loading default configuration.")
             self._server.load_model(
                 model_name=settings.model_name,
                 version=settings.model_version,
             )
             return None
 
-        self._server.load_model(
-            model_path=entry.path,
-            model_name=entry.model_name,
-            version=entry.version,
-            accuracy=entry.accuracy,
-            created_at=entry.created_at,
-        )
+        self._server.ensure_loaded(entry)
         logger.info(
-            "Bootstrapped production model %s v%s (accuracy=%.2f)",
+            "Bootstrapped deployed model %s v%s (accuracy=%.2f)",
             entry.model_name,
             entry.version,
             entry.accuracy,
@@ -52,7 +51,7 @@ class ModelService:
 
     def get_current_version(self, db: Session) -> dict:
         info = self._server.get_version_info()
-        entry = self._registry.get_production_model(db, info.model_name)
+        entry = self._registry.get_deployed_model(db, info.model_name)
         return {
             "model_name": info.model_name,
             "version": info.version,
@@ -69,11 +68,11 @@ class ModelService:
         }
 
     def deploy_if_better(self, db: Session, candidate: ModelRegistry) -> bool:
-        """Promote candidate only if accuracy beats current production model."""
-        current = self._registry.get_production_model(db, candidate.model_name)
+        """Legacy helper — no longer auto-called. Use ModelLifecycleService.deploy_model."""
+        current = self._registry.get_deployed_model(db, candidate.model_name)
         if current and candidate.accuracy <= current.accuracy:
             logger.info(
-                "Skipping deploy — candidate accuracy %.2f <= production %.2f",
+                "Skipping deploy — candidate accuracy %.2f <= deployed %.2f",
                 candidate.accuracy,
                 current.accuracy,
             )
@@ -81,10 +80,14 @@ class ModelService:
             db.commit()
             return False
 
+        now = datetime.now(timezone.utc)
         if current:
             current.status = ModelRegistryStatus.ARCHIVED
+            current.deployed_at = None
 
-        candidate.status = ModelRegistryStatus.PRODUCTION
+        candidate.status = ModelRegistryStatus.DEPLOYED
+        candidate.deployed_at = now
+        candidate.updated_at = now
         db.commit()
         db.refresh(candidate)
 
@@ -123,11 +126,16 @@ class ModelService:
             raise ValueError("No archived model available for rollback.")
 
         candidate = archived[0]
-        current = self._registry.get_production_model(db, name)
+        now = datetime.now(timezone.utc)
+        current = self._registry.get_deployed_model(db, name)
         if current:
             current.status = ModelRegistryStatus.ARCHIVED
+            current.deployed_at = None
+            current.updated_at = now
 
-        candidate.status = ModelRegistryStatus.PRODUCTION
+        candidate.status = ModelRegistryStatus.DEPLOYED
+        candidate.deployed_at = now
+        candidate.updated_at = now
         db.commit()
         db.refresh(candidate)
 

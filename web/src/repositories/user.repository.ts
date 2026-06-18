@@ -34,6 +34,36 @@ export async function countUsers(): Promise<number> {
   return prisma.user.count();
 }
 
+const publicUserSelect = {
+  id: true,
+  name: true,
+  email: true,
+  role: true,
+  createdAt: true,
+} as const;
+
+export type PublicUserRecord = {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  createdAt: Date;
+};
+
+export async function findAllUsers(): Promise<PublicUserRecord[]> {
+  return prisma.user.findMany({
+    select: publicUserSelect,
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function findPublicUserById(id: string): Promise<PublicUserRecord | null> {
+  return prisma.user.findUnique({
+    where: { id },
+    select: publicUserSelect,
+  });
+}
+
 export async function findUsersByIds(ids: string[]): Promise<User[]> {
   if (ids.length === 0) {
     return [];

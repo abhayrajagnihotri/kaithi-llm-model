@@ -15,7 +15,7 @@ from backend.services.dataset_service import DatasetService
 from backend.services.pipeline import generate_dataset
 from backend.services.storage import (
     FOLDER_PROCESSED_DATASETS,
-    SpacesStorageService,
+    S3ObjectStorageService,
     StorageError,
     get_storage_service,
 )
@@ -124,7 +124,7 @@ class DatasetVersionService:
         ):
             if not path:
                 links[split] = None
-            elif isinstance(storage, SpacesStorageService):
+            elif isinstance(storage, S3ObjectStorageService):
                 try:
                     links[split] = storage.generate_presigned_url(path, expires_in=3600)
                 except StorageError as exc:

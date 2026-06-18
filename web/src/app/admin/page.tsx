@@ -40,19 +40,21 @@ export default function AdminPage() {
         <DatasetStatsCards stats={stats} />
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle>Registered Users</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-4xl font-bold text-indigo-600 dark:text-indigo-400">
-                {userCount}
-              </p>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Total users in PostgreSQL
-              </p>
-            </CardContent>
-          </Card>
+          <Link href="/admin/users">
+            <Card className="card-hover cursor-pointer transition-shadow hover:shadow-md">
+              <CardHeader>
+                <CardTitle>Registered Users</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-4xl font-bold text-indigo-600 dark:text-indigo-400">
+                  {userCount}
+                </p>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                  Click to view all registered users
+                </p>
+              </CardContent>
+            </Card>
+          </Link>
 
           <Card>
             <CardHeader>

@@ -8,10 +8,9 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from backend.config.training import get_training_config
+from backend.models.model_registry import ModelRegistryStatus
 from backend.models.training_job import TrainingJob, TrainingJobStatus
-from backend.services.model_evaluator import ModelEvaluator
 from backend.services.model_registry_service import ModelRegistryService
-from backend.services.model_service import ModelService
 from backend.services.model_trainer import get_model_trainer, gpu_available
 from backend.services.training_dataset_builder import TrainingDatasetBuilder
 from backend.services.training_lock import get_training_lock
@@ -22,9 +21,7 @@ logger = logging.getLogger(__name__)
 class TrainingPipelineService:
     def __init__(self) -> None:
         self._builder = TrainingDatasetBuilder()
-        self._evaluator = ModelEvaluator()
         self._registry = ModelRegistryService()
-        self._model_service = ModelService()
 
     def run(self, db: Session, job_db_id: str) -> dict:
         config = get_training_config()
@@ -68,34 +65,18 @@ class TrainingPipelineService:
 
             job.output_model_path = train_result.output_path
             self._append_log(job, train_result.logs)
-            self._set_status(job, TrainingJobStatus.EVALUATION, 80.0)
             db.commit()
 
-            evaluation = self._evaluator.evaluate(
-                validation_path=str(built.validation_path),
-                output_dir=str(Path(config.training_output_root) / job.job_id / "evaluation"),
-                model_output_path=train_result.output_path,
-            )
-            job.accuracy_score = evaluation.accuracy_score
-            job.evaluation_report_path = evaluation.report_path
-            self._append_log(
-                job,
-                f"Evaluation complete — accuracy={evaluation.accuracy_score}, "
-                f"CER={evaluation.cer}, WER={evaluation.wer}",
-            )
-
-            candidate = self._registry.register_from_job(
+            self._registry.register_from_job(
                 db,
                 job,
                 model_name=config.model_name,
                 promote_to_production=False,
+                status=ModelRegistryStatus.TRAINED,
             )
-            deployed = self._model_service.deploy_if_better(db, candidate)
             self._append_log(
                 job,
-                "Model deployed to production."
-                if deployed
-                else "Model registered in staging — production accuracy is higher.",
+                "Training completed. Model registered as TRAINED — run admin evaluation separately.",
             )
 
             self._set_status(job, TrainingJobStatus.COMPLETED, 100.0)

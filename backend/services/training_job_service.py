@@ -250,18 +250,9 @@ class TrainingJobService:
 
     @staticmethod
     def _dispatch_gpu_training(job_db_id: str) -> None:
-        try:
-            from backend.workers.gpu_training_tasks import run_gpu_training_job
+        from backend.services.gpu_orchestrator import GpuOrchestratorService
 
-            run_gpu_training_job.delay(job_db_id)
-            logger.info("Dispatched GPU training task for job %s", job_db_id)
-        except Exception as exc:
-            logger.warning(
-                "Could not queue GPU worker (%s) — running synchronously.", exc
-            )
-            from backend.workers.gpu_training_tasks import run_gpu_training_job
-
-            run_gpu_training_job(job_db_id)
+        GpuOrchestratorService().dispatch_training(job_db_id)
 
     def _resolve_version(
         self,

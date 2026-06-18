@@ -7,10 +7,13 @@ import logging
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 from typing import Optional
 
 from backend.api.auth import AuthUser, get_current_user
 from backend.middleware.metrics import record_translation
+from backend.models.database import get_db
+from backend.services.inference_service import InferenceError
 from backend.services.translation_service import ProductionTranslationService
 
 logger = logging.getLogger(__name__)
@@ -26,6 +29,16 @@ def get_production_translation_service() -> ProductionTranslationService:
         _service = ProductionTranslationService()
         _service.warm_up()
     return _service
+
+
+class TranslateRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=8000)
+
+
+class TranslateResponse(BaseModel):
+    input: str
+    translation: str
+    model_version: str
 
 
 class TranslateTextRequest(BaseModel):
@@ -49,6 +62,43 @@ class TranslateImageResponse(BaseModel):
 
 
 @router.post(
+    "",
+    response_model=TranslateResponse,
+    summary="Translate Kaithi text using the deployed production model",
+)
+def translate_production(
+    payload: TranslateRequest,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    service: ProductionTranslationService = Depends(get_production_translation_service),
+) -> TranslateResponse | JSONResponse:
+    try:
+        result = service.translate_text(db, payload.text, user_id=user.id)
+        record_translation("text", True)
+        return TranslateResponse(
+            input=result.kaithi_text,
+            translation=result.hindi_text,
+            model_version=result.model_version,
+        )
+    except InferenceError as exc:
+        record_translation("text", False)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"error": str(exc)},
+        )
+    except ValueError as exc:
+        record_translation("text", False)
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"error": str(exc)},
+        )
+    except Exception as exc:
+        record_translation("text", False)
+        logger.exception("Production translation failed")
+        raise HTTPException(status_code=500, detail="Translation failed.") from exc
+
+
+@router.post(
     "/text",
     response_model=TranslateTextResponse,
     summary="Translate Kaithi text to Hindi (production)",
@@ -56,15 +106,28 @@ class TranslateImageResponse(BaseModel):
 def translate_text_production(
     payload: TranslateTextRequest,
     user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
     service: ProductionTranslationService = Depends(get_production_translation_service),
 ) -> TranslateTextResponse | JSONResponse:
     try:
-        result = service.translate_text(payload.kaithi_text)
+        result = service.translate_text(db, payload.kaithi_text, user_id=user.id)
         record_translation("text", True)
         return TranslateTextResponse(
             kaithi_text=result.kaithi_text,
             hindi_text=result.hindi_text,
             model_version=result.model_version,
+        )
+    except InferenceError as exc:
+        record_translation("text", False)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=TranslateTextResponse(
+                success=False,
+                kaithi_text=payload.kaithi_text,
+                hindi_text="",
+                model_version="",
+                error=str(exc),
+            ).model_dump(),
         )
     except ValueError as exc:
         record_translation("text", False)
@@ -92,15 +155,22 @@ def translate_text_production(
 async def translate_image_production(
     image: UploadFile = File(..., description="Kaithi manuscript image"),
     user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
     service: ProductionTranslationService = Depends(get_production_translation_service),
 ) -> TranslateImageResponse | JSONResponse:
     try:
-        result = await service.translate_image(image)
+        result = await service.translate_image(db, image, user_id=user.id)
         record_translation("image", True)
         return TranslateImageResponse(
             ocr_text=result.ocr_text,
             hindi_text=result.hindi_text,
             model_version=result.model_version,
+        )
+    except InferenceError as exc:
+        record_translation("image", False)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=TranslateImageResponse(success=False, error=str(exc)).model_dump(),
         )
     except ValueError as exc:
         record_translation("image", False)

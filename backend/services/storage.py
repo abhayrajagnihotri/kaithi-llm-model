@@ -1,4 +1,4 @@
-"""Object storage — DigitalOcean Spaces (S3-compatible) and local fallback."""
+"""Object storage — S3-compatible (AWS S3, DigitalOcean Spaces) and local fallback."""
 
 from __future__ import annotations
 
@@ -13,16 +13,17 @@ from botocore.client import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from backend.config.settings import Settings, get_settings
+from backend.config.storage_paths import get_storage_paths
 
 logger = logging.getLogger(__name__)
 
-FOLDER_UPLOADS = "kaithi-datasets/uploads"
-FOLDER_PROCESSED = "kaithi-datasets/processed"
-FOLDER_TRAINING_READY = "kaithi-datasets/training-ready"
-FOLDER_FAILED = "kaithi-datasets/failed"
-# Train/validation/test splits produced by the dataset generator.
-FOLDER_PROCESSED_DATASETS = "kaithi-datasets/processed/datasets"
-FOLDER_MODELS = "kaithi-models"
+_paths = get_storage_paths()
+FOLDER_UPLOADS = _paths.folder_uploads
+FOLDER_PROCESSED = _paths.folder_processed
+FOLDER_TRAINING_READY = _paths.folder_training_ready
+FOLDER_FAILED = _paths.folder_failed
+FOLDER_PROCESSED_DATASETS = _paths.folder_processed_datasets
+FOLDER_MODELS = _paths.folder_models
 TRAINING_DATA_FILENAME = "training_data.jsonl"
 
 _SAFE_FILENAME = re.compile(r"[^a-zA-Z0-9._-]")
@@ -66,6 +67,10 @@ class StorageService(ABC):
     def exists(self, file_path: str) -> bool:
         ...
 
+    def list_prefix(self, prefix: str) -> list[str]:
+        """Return object keys under *prefix* (including nested paths)."""
+        return []
+
     def check_connection(self) -> None:
         """Verify storage is reachable; no-op for local filesystem."""
 
@@ -87,15 +92,15 @@ def _classify_boto_error(exc: Exception, operation: str) -> str:
     if isinstance(exc, ClientError):
         code = exc.response.get("Error", {}).get("Code", "")
         if code in {"InvalidAccessKeyId", "SignatureDoesNotMatch"}:
-            return "Invalid DigitalOcean Spaces credentials."
+            return "Invalid object storage credentials."
         if code in {"NoSuchBucket", "NotFound"} and operation == "connection check":
-            return "DigitalOcean Spaces bucket not found or inaccessible."
+            return "Object storage bucket not found or inaccessible."
         if code in {"403", "AccessDenied"}:
             return f"Access denied during {operation}. Check bucket permissions."
         if code in {"404", "NoSuchKey"}:
             return f"File not found during {operation}."
     if isinstance(exc, BotoCoreError):
-        return f"Network error during {operation}: unable to reach DigitalOcean Spaces."
+        return f"Network error during {operation}: unable to reach object storage."
     return f"Storage {operation} failed."
 
 
@@ -182,23 +187,37 @@ class LocalStorageService(StorageService):
         except OSError as exc:
             raise StorageError(f"Local read failed: {exc}") from exc
 
+    def list_prefix(self, prefix: str) -> list[str]:
+        root = self._absolute_path(prefix.strip("/"))
+        if not root.exists():
+            return []
+        if root.is_file():
+            return [prefix.strip("/")]
+        base = prefix.strip("/")
+        keys: list[str] = []
+        for file_path in sorted(root.rglob("*")):
+            if file_path.is_file():
+                rel = file_path.relative_to(self._root).as_posix()
+                keys.append(rel)
+        return keys
 
-class SpacesStorageService(StorageService):
-    """DigitalOcean Spaces via boto3 S3 API."""
 
-    provider_name = "spaces"
+class S3ObjectStorageService(StorageService):
+    """S3-compatible object storage via boto3 (AWS S3, DigitalOcean Spaces, MinIO)."""
+
+    provider_name = "s3"
 
     def __init__(self, settings: Settings) -> None:
-        self._bucket = settings.resolved_spaces_bucket
-        self._cdn_base = settings.resolved_spaces_cdn_base_url.rstrip("/")
-        self._endpoint = settings.resolved_spaces_endpoint.rstrip("/")
+        self._bucket = settings.resolved_s3_bucket
+        self._cdn_base = settings.resolved_s3_cdn_base_url.rstrip("/")
+        self._endpoint = settings.resolved_s3_endpoint.rstrip("/")
         try:
             self._client = boto3.client(
                 "s3",
-                region_name=settings.resolved_spaces_region,
-                endpoint_url=settings.resolved_spaces_endpoint,
-                aws_access_key_id=settings.resolved_spaces_key,
-                aws_secret_access_key=settings.resolved_spaces_secret,
+                region_name=settings.resolved_s3_region,
+                endpoint_url=settings.resolved_s3_endpoint,
+                aws_access_key_id=settings.resolved_s3_access_key,
+                aws_secret_access_key=settings.resolved_s3_secret_key,
                 config=Config(signature_version="s3v4"),
             )
         except (BotoCoreError, ClientError) as exc:
@@ -213,7 +232,7 @@ class SpacesStorageService(StorageService):
     def get_file_url(self, file_path: str) -> str:
         if self._cdn_base:
             return f"{self._cdn_base}/{file_path}"
-        return f"spaces://{self._bucket}/{file_path}"
+        return f"s3://{self._bucket}/{file_path}"
 
     def generate_presigned_url(self, file_path: str, *, expires_in: int = 3600) -> str:
         try:
@@ -252,7 +271,7 @@ class SpacesStorageService(StorageService):
         except (BotoCoreError, ClientError) as exc:
             raise StorageError(_classify_boto_error(exc, "upload")) from exc
         url = self.get_file_url(file_path)
-        logger.info("Spaces upload → %s (%d bytes)", file_path, len(data))
+        logger.info("S3 upload → %s (%d bytes)", file_path, len(data))
         return url, file_path
 
     def delete(self, file_path: str) -> None:
@@ -278,6 +297,31 @@ class SpacesStorageService(StorageService):
         except (BotoCoreError, ClientError) as exc:
             raise StorageError(_classify_boto_error(exc, "download")) from exc
 
+    def list_prefix(self, prefix: str) -> list[str]:
+        normalized = prefix.strip("/")
+        keys: list[str] = []
+        continuation: str | None = None
+        try:
+            while True:
+                kwargs: dict = {"Bucket": self._bucket, "Prefix": normalized}
+                if continuation:
+                    kwargs["ContinuationToken"] = continuation
+                response = self._client.list_objects_v2(**kwargs)
+                for item in response.get("Contents", []):
+                    key = item.get("Key")
+                    if key and not key.endswith("/"):
+                        keys.append(key)
+                if not response.get("IsTruncated"):
+                    break
+                continuation = response.get("NextContinuationToken")
+        except (BotoCoreError, ClientError) as exc:
+            raise StorageError(_classify_boto_error(exc, "list")) from exc
+        return keys
+
+
+# Backward-compatible alias for existing imports
+SpacesStorageService = S3ObjectStorageService
+
 
 _storage_singleton: StorageService | None = None
 
@@ -288,12 +332,14 @@ def get_storage_service() -> StorageService:
         return _storage_singleton
 
     settings = get_settings()
-    if settings.storage_backend == "spaces":
-        if not settings.resolved_spaces_key or not settings.resolved_spaces_secret:
+    backend = settings.resolved_storage_backend
+    if backend == "s3":
+        if not settings.resolved_s3_access_key or not settings.resolved_s3_secret_key:
             raise StorageError(
-                "DO_SPACES_KEY and DO_SPACES_SECRET are required when STORAGE_BACKEND=spaces."
+                "S3_ACCESS_KEY and S3_SECRET_KEY (or DO_SPACES_KEY/SECRET) are required "
+                "when STORAGE_BACKEND=s3 or STORAGE_PROVIDER=s3."
             )
-        _storage_singleton = SpacesStorageService(settings)
+        _storage_singleton = S3ObjectStorageService(settings)
     else:
         _storage_singleton = LocalStorageService(settings.local_storage_root)
     return _storage_singleton
@@ -350,7 +396,7 @@ def upload_directory(local_dir: str | Path, storage_prefix: str) -> str:
             dest = storage._absolute_path(object_key)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(file_path.read_bytes())
-        elif isinstance(storage, SpacesStorageService):
+        elif isinstance(storage, S3ObjectStorageService):
             try:
                 storage._client.put_object(
                     Bucket=storage._bucket,
@@ -388,7 +434,32 @@ def check_storage_connection() -> None:
 
 def public_storage_reference(*, file_path: str, file_url: str, storage_provider: str) -> str:
     """Return a client-safe storage reference (never exposes private bucket URLs)."""
-    if storage_provider == "spaces":
-        if file_url.startswith("spaces://") or "digitaloceanspaces.com" in file_url:
+    if storage_provider in {"s3", "spaces"}:
+        if file_url.startswith("s3://") or file_url.startswith("spaces://"):
+            return file_path
+        if "digitaloceanspaces.com" in file_url or ".amazonaws.com" in file_url:
             return file_path
     return file_url
+
+
+def download_prefix(storage_prefix: str, local_dir: str | Path) -> Path:
+    """Download all objects under *storage_prefix* into *local_dir* preserving paths."""
+    storage = get_storage_service()
+    prefix = storage_prefix.strip("/")
+    destination = Path(local_dir)
+    destination.mkdir(parents=True, exist_ok=True)
+
+    keys = storage.list_prefix(prefix)
+    if not keys:
+        raise StorageError(f"No checkpoint files found under prefix '{prefix}'.")
+
+    for key in keys:
+        relative = key[len(prefix) :].lstrip("/") if key.startswith(prefix) else key
+        if not relative:
+            continue
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(storage.download(key))
+
+    logger.info("Downloaded %d checkpoint file(s) → %s", len(keys), destination)
+    return destination

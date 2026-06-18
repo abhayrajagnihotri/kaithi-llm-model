@@ -9,6 +9,8 @@ x-common-env: &common-env
   LOCAL_STORAGE_ROOT: /app/data/storage
   TRAINING_OUTPUT_ROOT: /app/data/training
   TRAINING_SIMULATION: ${TRAINING_SIMULATION:-true}
+  GPU_PROVIDER: ${GPU_PROVIDER:-local}
+  STORAGE_PROVIDER: ${STORAGE_PROVIDER:-}
   TRAINING_THRESHOLD: ${TRAINING_THRESHOLD:-500}
   MIN_VALIDATION_SCORE: ${MIN_VALIDATION_SCORE:-85}
   TRAINING_ENABLED: ${TRAINING_ENABLED:-true}
@@ -98,17 +100,27 @@ services:
   gpu_worker:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: backend/docker/Dockerfile.gpu
     restart: unless-stopped
     profiles: ["gpu"]
-    command: python -m backend.scripts.gpu_training_worker
+    command: celery -A backend.workers.celery_app.celery_app worker --loglevel=info
     env_file:
       - .env
     environment:
       <<: *common-env
       TRAINING_SIMULATION: "false"
+      GPU_PROVIDER: local
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
       - ./data/storage:/app/data/storage

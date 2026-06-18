@@ -30,11 +30,20 @@ class Settings(BaseSettings):
     # Dataset processing pipeline
     min_quality_score: int = Field(default=70, alias="MIN_QUALITY_SCORE")
 
-    # DigitalOcean Spaces — primary env names (DO_SPACES_*)
+    # Object storage — provider-independent S3-compatible config (S3_*)
+    storage_provider: str = Field(default="", alias="STORAGE_PROVIDER")
+    s3_endpoint: str = Field(default="", alias="S3_ENDPOINT")
+    s3_bucket: str = Field(default="", alias="S3_BUCKET")
+    s3_access_key: str = Field(default="", alias="S3_ACCESS_KEY")
+    s3_secret_key: str = Field(default="", alias="S3_SECRET_KEY")
+    s3_region: str = Field(default="", alias="S3_REGION")
+    s3_cdn_base_url: str = Field(default="", alias="S3_CDN_BASE_URL")
+
+    # DigitalOcean Spaces — legacy env names (DO_SPACES_*)
     do_spaces_key: str = Field(default="", alias="DO_SPACES_KEY")
     do_spaces_secret: str = Field(default="", alias="DO_SPACES_SECRET")
-    do_spaces_bucket: str = Field(default="eduyogi", alias="DO_SPACES_BUCKET")
-    do_spaces_region: str = Field(default="sfo3", alias="DO_SPACES_REGION")
+    do_spaces_bucket: str = Field(default="", alias="DO_SPACES_BUCKET")
+    do_spaces_region: str = Field(default="", alias="DO_SPACES_REGION")
     do_spaces_endpoint: str = Field(
         default="https://sfo3.digitaloceanspaces.com",
         alias="DO_SPACES_ENDPOINT",
@@ -82,8 +91,37 @@ class Settings(BaseSettings):
     )
     gpu_worker_poll_seconds: int = Field(default=30, alias="GPU_WORKER_POLL_SECONDS")
 
+    # GPU cloud orchestration
+    gpu_provider: str = Field(default="local", alias="GPU_PROVIDER")
+    gpu_instance_ready_timeout_seconds: int = Field(
+        default=600, alias="GPU_INSTANCE_READY_TIMEOUT_SECONDS"
+    )
+    gpu_worker_docker_image: str = Field(default="", alias="GPU_WORKER_DOCKER_IMAGE")
+    gpu_terminate_on_complete: bool = Field(default=False, alias="GPU_TERMINATE_ON_COMPLETE")
+
+    # DigitalOcean GPU
+    do_token: str = Field(default="", alias="DO_TOKEN")
+    do_region: str = Field(default="nyc3", alias="DO_REGION")
+    do_gpu_size: str = Field(default="gpu-h100x1-80gb", alias="DO_GPU_SIZE")
+    do_ssh_key_id: str = Field(default="", alias="DO_SSH_KEY_ID")
+    do_gpu_image: str = Field(default="ubuntu-22-04-x64", alias="DO_GPU_IMAGE")
+    do_gpu_droplet_name: str = Field(default="kaithi-gpu-worker", alias="DO_GPU_DROPLET_NAME")
+
+    # AWS GPU
+    aws_access_key_id: str = Field(default="", alias="AWS_ACCESS_KEY_ID")
+    aws_secret_access_key: str = Field(default="", alias="AWS_SECRET_ACCESS_KEY")
+    aws_region: str = Field(default="us-east-1", alias="AWS_REGION")
+    aws_gpu_instance_type: str = Field(default="g5.xlarge", alias="AWS_GPU_INSTANCE_TYPE")
+    aws_gpu_ami_id: str = Field(default="", alias="AWS_GPU_AMI_ID")
+    aws_gpu_instance_name: str = Field(default="kaithi-gpu-worker", alias="AWS_GPU_INSTANCE_NAME")
+    aws_subnet_id: str = Field(default="", alias="AWS_SUBNET_ID")
+    aws_security_group_id: str = Field(default="", alias="AWS_SECURITY_GROUP_ID")
+    aws_key_name: str = Field(default="", alias="AWS_KEY_NAME")
+    aws_iam_instance_profile: str = Field(default="", alias="AWS_IAM_INSTANCE_PROFILE")
+
     # Production inference
     inference_simulation: bool = Field(default=True, alias="INFERENCE_SIMULATION")
+    model_cache_root: str = Field(default="./data/model-cache", alias="MODEL_CACHE_ROOT")
 
     # Rate limiting
     rate_limit_enabled: bool = Field(default=True, alias="RATE_LIMIT_ENABLED")
@@ -120,28 +158,81 @@ class Settings(BaseSettings):
         return url
 
     @property
+    def resolved_s3_access_key(self) -> str:
+        return self.s3_access_key or self.do_spaces_key or self.spaces_key
+
+    @property
+    def resolved_s3_secret_key(self) -> str:
+        return self.s3_secret_key or self.do_spaces_secret or self.spaces_secret
+
+    @property
+    def resolved_s3_bucket(self) -> str:
+        return (
+            self.s3_bucket
+            or self.do_spaces_bucket
+            or self.spaces_bucket
+            or "kaithi-datasets"
+        )
+
+    @property
+    def resolved_s3_region(self) -> str:
+        return self.s3_region or self.do_spaces_region or self.spaces_region or "nyc3"
+
+    @property
+    def resolved_s3_endpoint(self) -> str:
+        return (
+            self.s3_endpoint
+            or self.do_spaces_endpoint
+            or self.spaces_endpoint
+            or "https://nyc3.digitaloceanspaces.com"
+        )
+
+    @property
+    def resolved_s3_cdn_base_url(self) -> str:
+        return self.s3_cdn_base_url or self.do_spaces_cdn_base_url or self.spaces_cdn_base_url
+
+    @property
+    def resolved_storage_provider(self) -> str:
+        if self.storage_provider:
+            return self.storage_provider.strip().lower()
+        if self.storage_backend in {"spaces", "s3"}:
+            return "s3"
+        return self.storage_backend
+
+    @property
+    def resolved_storage_backend(self) -> str:
+        """Normalize storage backend: local | s3 (S3-compatible object storage)."""
+        backend = self.storage_backend.strip().lower()
+        if backend in {"spaces", "s3"}:
+            return "s3"
+        if self.storage_provider.strip().lower() == "s3":
+            return "s3"
+        return backend
+
+    # Backward-compatible aliases
+    @property
     def resolved_spaces_key(self) -> str:
-        return self.do_spaces_key or self.spaces_key
+        return self.resolved_s3_access_key
 
     @property
     def resolved_spaces_secret(self) -> str:
-        return self.do_spaces_secret or self.spaces_secret
+        return self.resolved_s3_secret_key
 
     @property
     def resolved_spaces_bucket(self) -> str:
-        return self.do_spaces_bucket or self.spaces_bucket or "kaithi-datasets"
+        return self.resolved_s3_bucket
 
     @property
     def resolved_spaces_region(self) -> str:
-        return self.do_spaces_region or self.spaces_region or "nyc3"
+        return self.resolved_s3_region
 
     @property
     def resolved_spaces_endpoint(self) -> str:
-        return self.do_spaces_endpoint or self.spaces_endpoint or "https://nyc3.digitaloceanspaces.com"
+        return self.resolved_s3_endpoint
 
     @property
     def resolved_spaces_cdn_base_url(self) -> str:
-        return self.do_spaces_cdn_base_url or self.spaces_cdn_base_url
+        return self.resolved_s3_cdn_base_url
 
     @field_validator(
         "auth_secret",
@@ -160,9 +251,9 @@ class Settings(BaseSettings):
             return value.strip().strip('"').strip("'")
         return value
 
-    @field_validator("storage_backend")
+    @field_validator("storage_backend", "storage_provider", "gpu_provider")
     @classmethod
-    def normalize_storage_backend(cls, value: str) -> str:
+    def normalize_lowercase(cls, value: str) -> str:
         return value.strip().lower()
 
     @field_validator("cors_origins")

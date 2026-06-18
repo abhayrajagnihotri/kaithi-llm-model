@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from backend.config.settings import get_settings
+from backend.models.model_registry import ModelRegistry
+from backend.services.model_checkpoint_loader import resolve_checkpoint_path
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,7 @@ class ModelVersionInfo:
     created_at: Optional[datetime]
     device: str
     loaded: bool
+    registry_id: Optional[str] = None
 
 
 class ModelServer:
@@ -37,6 +40,8 @@ class ModelServer:
         self._version = "default"
         self._model_name = get_settings().model_name
         self._model_path = ""
+        self._storage_key = ""
+        self._registry_id: Optional[str] = None
         self._accuracy: Optional[float] = None
         self._created_at: Optional[datetime] = None
         self._device = "cpu"
@@ -56,6 +61,25 @@ class ModelServer:
         with cls._lock:
             cls._instance = None
 
+    def ensure_loaded(self, model: ModelRegistry, *, force_refresh: bool = False) -> None:
+        """Load the deployed registry model if not already in memory."""
+        if (
+            not force_refresh
+            and self._loaded
+            and self._registry_id == model.id
+            and self._storage_key == model.path
+        ):
+            return
+        self.load_model(
+            model_path=model.path,
+            model_name=model.model_name,
+            version=model.version,
+            accuracy=model.accuracy,
+            created_at=model.created_at,
+            registry_id=model.id,
+            force_refresh=force_refresh,
+        )
+
     def load_model(
         self,
         *,
@@ -64,19 +88,23 @@ class ModelServer:
         version: Optional[str] = None,
         accuracy: Optional[float] = None,
         created_at: Optional[datetime] = None,
+        registry_id: Optional[str] = None,
+        force_refresh: bool = False,
     ) -> None:
         """Load or reload the translation model into memory."""
         with self._model_lock:
             settings = get_settings()
             self._model_name = model_name or settings.model_name
             self._version = version or settings.model_version
-            self._model_path = model_path or ""
+            self._storage_key = model_path or ""
+            self._registry_id = registry_id
             self._accuracy = accuracy
             self._created_at = created_at
 
             if self._simulation:
                 self._translator = _SimulationTranslator(self._model_name, self._version)
                 self._device = "simulation"
+                self._model_path = self._storage_key
                 self._loaded = True
                 logger.info(
                     "ModelServer loaded simulation model %s v%s",
@@ -84,6 +112,17 @@ class ModelServer:
                     self._version,
                 )
                 return
+
+            local_checkpoint: Optional[Path] = None
+            if model_path:
+                try:
+                    local_checkpoint = resolve_checkpoint_path(
+                        model_path,
+                        force_refresh=force_refresh,
+                    )
+                    self._model_path = str(local_checkpoint)
+                except Exception as exc:
+                    logger.warning("Could not resolve checkpoint for %s: %s", model_path, exc)
 
             try:
                 import torch
@@ -95,8 +134,11 @@ class ModelServer:
                 self._device = "cuda" if torch.cuda.is_available() else "cpu"
                 model_config, inference_config = load_translation_configs()
 
-                if model_path and Path(model_path).exists():
-                    model_config = replace(model_config, model_name_or_path=model_path)
+                if local_checkpoint and local_checkpoint.exists():
+                    model_config = replace(
+                        model_config,
+                        model_name_or_path=str(local_checkpoint),
+                    )
 
                 translator = LlamaTranslator(
                     model_config=model_config,
@@ -110,7 +152,7 @@ class ModelServer:
                     self._model_name,
                     self._version,
                     self._device,
-                    model_path or "default-config",
+                    self._model_path or "default-config",
                 )
             except Exception as exc:
                 logger.warning("Falling back to simulation model (%s)", exc)
@@ -127,8 +169,7 @@ class ModelServer:
 
         with self._model_lock:
             if not self._loaded or self._translator is None:
-                self.load_model()
-            assert self._translator is not None
+                raise RuntimeError("No model is loaded. Deploy a model before inference.")
             return self._translator.translate(text, **kwargs)
 
     def reload_model(
@@ -139,8 +180,9 @@ class ModelServer:
         version: Optional[str] = None,
         accuracy: Optional[float] = None,
         created_at: Optional[datetime] = None,
+        registry_id: Optional[str] = None,
     ) -> bool:
-        """Hot-reload production model weights."""
+        """Hot-reload production model weights (admin deploy only)."""
         try:
             self.load_model(
                 model_path=model_path,
@@ -148,6 +190,8 @@ class ModelServer:
                 version=version,
                 accuracy=accuracy,
                 created_at=created_at,
+                registry_id=registry_id,
+                force_refresh=True,
             )
             return True
         except Exception as exc:
@@ -159,10 +203,11 @@ class ModelServer:
             model_name=self._model_name,
             version=self._version,
             accuracy=self._accuracy,
-            path=self._model_path,
+            path=self._storage_key or self._model_path,
             created_at=self._created_at,
             device=self._device,
             loaded=self._loaded,
+            registry_id=self._registry_id,
         )
 
     @property

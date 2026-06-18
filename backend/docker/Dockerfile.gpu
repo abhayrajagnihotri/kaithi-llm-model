@@ -1,0 +1,25 @@
+# GPU training worker — CUDA runtime + PyTorch + bitsandbytes for QLoRA.
+# Requires NVIDIA Container Toolkit on the host.
+# Build: docker build -f backend/docker/Dockerfile.gpu -t kaithi-gpu-worker .
+FROM nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.11 python3.11-dev python3-pip \
+    build-essential libpq-dev git \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf /usr/bin/python3.11 /usr/bin/python \
+    && ln -sf /usr/bin/pip3 /usr/bin/pip
+
+COPY requirements-gpu.txt requirements.txt ./
+RUN pip install --no-cache-dir -r requirements-gpu.txt
+
+COPY . .
+
+ENV PYTHONPATH=/app
+ENV PYTHONUNBUFFERED=1
+ENV TRAINING_SIMULATION=false
+
+CMD ["celery", "-A", "backend.workers.celery_app.celery_app", "worker", "--loglevel=info"]
