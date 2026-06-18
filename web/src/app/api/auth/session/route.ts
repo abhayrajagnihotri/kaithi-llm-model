@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 
-import { apiError, apiSuccess, handleApiError } from "@/lib/api/errors";
+import { apiSuccess, handleApiError } from "@/lib/api/errors";
 import { SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { getCurrentUser } from "@/services/auth.service";
 
@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
     const user = await getCurrentUser();
 
     if (!user) {
-      return apiError("Not authenticated.", 401);
+      return apiSuccess({ user: null });
     }
 
     console.info("[auth/session] Authenticated", { userId: user.id });

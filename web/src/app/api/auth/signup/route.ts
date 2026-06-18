@@ -56,7 +56,14 @@ export async function POST(request: NextRequest) {
     }
     if (error instanceof Prisma.PrismaClientInitializationError) {
       console.error("[auth/signup] Database connection failed:", error.message);
-      return apiError("Database connection failed. Please try again shortly.", 503);
+      return apiError(
+        "Database connection failed. Please try again shortly.",
+        503,
+      );
+    }
+    if (error instanceof Error && error.message.includes("DATABASE_URL")) {
+      console.error("[auth/signup] Missing DATABASE_URL:", error.message);
+      return apiError("Server configuration error. Contact support.", 503);
     }
     return handleApiError(error);
   }

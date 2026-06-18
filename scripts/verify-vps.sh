@@ -118,11 +118,13 @@ else
 fi
 
 if $DC exec -T frontend node -e "
-  const { PrismaClient } = require('@prisma/client');
-  const prisma = new PrismaClient();
-  prisma.\$connect()
-    .then(() => prisma.\$disconnect())
-    .then(() => process.exit(0))
+  fetch('http://127.0.0.1:3000/api/health/db')
+    .then((r) => r.json().then((b) => ({ ok: r.ok, b })))
+    .then(({ ok, b }) => {
+      if (ok && b.ok) process.exit(0);
+      console.error(b.error || JSON.stringify(b));
+      process.exit(1);
+    })
     .catch((err) => { console.error(err.message); process.exit(1); });
 " >/dev/null 2>&1; then
   pass "Frontend Prisma can connect to PostgreSQL"
