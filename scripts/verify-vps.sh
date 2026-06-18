@@ -101,7 +101,36 @@ fi
 STORAGE_BACKEND="$($DC exec -T api printenv STORAGE_BACKEND 2>/dev/null | tr -d '\r' || true)"
 echo "  STORAGE_BACKEND=${STORAGE_BACKEND:-unknown}"
 
-# 4. Database tables
+# 4. Frontend database connectivity (signup uses Prisma in this container)
+echo ""
+echo "--- Frontend database ---"
+FE_DB="$($DC exec -T frontend printenv DATABASE_URL 2>/dev/null | tr -d '\r' || true)"
+if [ -n "$FE_DB" ]; then
+  if echo "$FE_DB" | grep -qE '@postgres:5432'; then
+    pass "Frontend DATABASE_URL points to postgres service"
+  elif echo "$FE_DB" | grep -qE '@localhost:5432|@127\.0\.0\.1:5432'; then
+    fail "Frontend DATABASE_URL uses localhost — signup will fail (use postgres:5432)"
+  else
+    warn "Frontend DATABASE_URL host is not postgres: ${FE_DB}"
+  fi
+else
+  fail "Frontend DATABASE_URL is empty"
+fi
+
+if $DC exec -T frontend node -e "
+  const { PrismaClient } = require('@prisma/client');
+  const prisma = new PrismaClient();
+  prisma.\$connect()
+    .then(() => prisma.\$disconnect())
+    .then(() => process.exit(0))
+    .catch((err) => { console.error(err.message); process.exit(1); });
+" >/dev/null 2>&1; then
+  pass "Frontend Prisma can connect to PostgreSQL"
+else
+  fail "Frontend Prisma connection failed — rebuild frontend: $DC build frontend && $DC up -d frontend"
+fi
+
+# 5. Database tables
 echo ""
 echo "--- Database ---"
 if $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc "SELECT 1 FROM information_schema.tables WHERE table_name='users'" 2>/dev/null | grep -q 1; then
@@ -116,7 +145,7 @@ else
   warn "datasets table missing — run: $DC exec api alembic -c /app/alembic.ini upgrade head"
 fi
 
-# 5. HTTP endpoints
+# 6. HTTP endpoints
 echo ""
 echo "--- HTTP ---"
 if curl -sf http://127.0.0.1:3000/ >/dev/null 2>&1; then
@@ -139,7 +168,7 @@ else
   fail "API not responding on :8000 — check: $DC logs api"
 fi
 
-# 6. Public URLs
+# 7. Public URLs
 echo ""
 echo "--- URLs ---"
 APP_URL="$(grep -E '^NEXT_PUBLIC_APP_URL=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d ' \"' || true)"

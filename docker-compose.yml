@@ -155,9 +155,10 @@ services:
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
       PORT: 3000
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
       AI_API_URL: http://api:8000
       <<: *common-env
+      # Must come after common-env merge — .env often has localhost, which breaks signup in Docker.
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
     depends_on:
       postgres:
         condition: service_healthy
