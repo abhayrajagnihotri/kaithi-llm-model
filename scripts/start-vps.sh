@@ -69,8 +69,17 @@ run_prisma_migrate() {
   apply_users_schema
 }
 
-echo "→ Building images..."
-$DC build api worker beat frontend
+echo "→ Building all app images (api, worker, beat, frontend)..."
+BUILD_FLAGS=()
+if [ "${REBUILD_NO_CACHE:-}" = "1" ]; then
+  BUILD_FLAGS+=(--no-cache)
+  echo "  REBUILD_NO_CACHE=1 — rebuilding without Docker layer cache"
+fi
+$DC build "${BUILD_FLAGS[@]}" api worker beat frontend migrate
+
+if [ -d .git ]; then
+  echo "  Git commit: $(git log -1 --oneline 2>/dev/null || echo 'unknown')"
+fi
 
 echo "→ Starting postgres and redis..."
 $DC up -d postgres redis
@@ -83,19 +92,23 @@ $DC exec -T postgres psql -U postgres -d kaithi_ai -c \
   "ALTER USER postgres WITH PASSWORD 'postgres';" >/dev/null 2>&1 || \
   echo "  (password sync skipped — postgres not ready)"
 
-echo "→ Starting api, worker, and beat..."
-$DC up -d api worker beat
+echo "→ Recreating backend containers (api, worker, beat)..."
+$DC up -d --force-recreate --no-deps api worker beat
 
 echo "→ Waiting for API container..."
 wait_for_container api 45 || true
 
 echo "→ Running database migrations..."
-echo "  Alembic (datasets table)..."
+echo "  Alembic (backend schema)..."
 $DC exec -T api alembic -c /app/alembic.ini upgrade head 2>/dev/null || \
   echo "  (Alembic skipped — retry: $DC exec api alembic -c /app/alembic.ini upgrade head)"
 
 echo "  Prisma (users table)..."
-if users_table_exists; then
+$DC build migrate
+if $DC run --rm --no-deps migrate \
+  npx prisma migrate deploy --schema=./prisma/schema.prisma 2>/dev/null; then
+  echo "  Prisma migrations applied"
+elif users_table_exists; then
   echo "  users table already exists — skipping Prisma migrate"
 else
   run_prisma_migrate || echo "  (Prisma migrate failed — check: $DC logs postgres)"
@@ -107,8 +120,8 @@ else
   echo "  WARNING: users table still missing after Prisma migrate"
 fi
 
-echo "→ Starting frontend..."
-$DC up -d frontend
+echo "→ Recreating frontend container..."
+$DC up -d --force-recreate --no-deps frontend
 
 echo "→ Waiting for frontend and API (up to 60s)..."
 ready=false
