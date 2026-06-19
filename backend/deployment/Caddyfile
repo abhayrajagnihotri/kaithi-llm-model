@@ -1,0 +1,75 @@
+# Production reverse proxy for Kaithi AI (host-level Caddy, outside Docker).
+# Install on VPS: sudo cp backend/deployment/Caddyfile /etc/caddy/Caddyfile
+# Validate:       sudo caddy validate --config /etc/caddy/Caddyfile
+# Reload:         sudo systemctl reload caddy
+#
+# Docker services must bind to localhost only:
+#   frontend → 127.0.0.1:3000
+#   backend  → 127.0.0.1:8000  (service name: backend in prod compose, api in root compose)
+
+(kaithi_proxy_headers) {
+	header_up Host {host}
+	header_up X-Real-IP {remote_host}
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Forwarded-Proto {scheme}
+}
+
+kaithi-ai.eduyogi.co {
+	encode gzip zstd
+
+	header {
+		X-Frame-Options "SAMEORIGIN"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	request_body {
+		max_size 25MB
+	}
+
+	# Next.js owns /api/* (auth, dataset proxies, translate proxies).
+	# Do NOT send /api/* to FastAPI — that breaks signup/login/session.
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000 {
+			import kaithi_proxy_headers
+		}
+	}
+
+	# FastAPI direct endpoints (bypass Next.js)
+	handle /health {
+		reverse_proxy 127.0.0.1:8000 {
+			import kaithi_proxy_headers
+		}
+	}
+
+	handle /metrics {
+		reverse_proxy 127.0.0.1:8000 {
+			import kaithi_proxy_headers
+		}
+	}
+
+	handle /docs* {
+		reverse_proxy 127.0.0.1:8000 {
+			import kaithi_proxy_headers
+		}
+	}
+
+	handle /redoc {
+		reverse_proxy 127.0.0.1:8000 {
+			import kaithi_proxy_headers
+		}
+	}
+
+	handle /openapi.json {
+		reverse_proxy 127.0.0.1:8000 {
+			import kaithi_proxy_headers
+		}
+	}
+
+	# Frontend (Next.js). Caddy forwards WebSocket upgrades automatically.
+	handle {
+		reverse_proxy 127.0.0.1:3000 {
+			import kaithi_proxy_headers
+		}
+	}
+}

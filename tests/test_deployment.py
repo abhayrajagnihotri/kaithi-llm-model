@@ -14,13 +14,31 @@ def test_production_compose_exists():
     content = compose.read_text(encoding="utf-8")
     assert "backend:" in content
     assert "celery-worker:" in content
-    assert "nginx:" in content
+    assert "frontend:" in content
+    assert "nginx:" not in content
+
+
+def test_caddyfile_exists():
+    caddy = ROOT / "backend" / "deployment" / "Caddyfile"
+    assert caddy.is_file()
+    content = caddy.read_text(encoding="utf-8")
+    assert "kaithi-ai.eduyogi.co" in content
+    assert "reverse_proxy" in content
+    assert "127.0.0.1:3000" in content
+    assert "127.0.0.1:8000" in content
 
 
 def test_nginx_config_exists():
+    """Legacy reference config — production uses host Caddy instead."""
     nginx = ROOT / "backend" / "deployment" / "nginx.conf"
     assert nginx.is_file()
     assert "proxy_pass" in nginx.read_text(encoding="utf-8")
+
+
+def test_deployment_docs_exist():
+    docs = ROOT / "backend" / "deployment" / "DEPLOYMENT.md"
+    assert docs.is_file()
+    assert "Caddy" in docs.read_text(encoding="utf-8")
 
 
 def test_ci_pipeline_exists():

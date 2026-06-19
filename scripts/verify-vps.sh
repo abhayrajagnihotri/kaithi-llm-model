@@ -170,12 +170,37 @@ else
   fail "API not responding on :8000 — check: $DC logs api"
 fi
 
-# 7. Public URLs
+# 7. Public URLs and Caddy
+echo ""
+echo "--- Caddy (production HTTPS) ---"
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active caddy >/dev/null 2>&1; then
+  pass "Caddy service active"
+else
+  warn "Caddy not running — install: sudo ./scripts/install-caddy.sh"
+fi
+
+if [ -f /etc/caddy/Caddyfile ]; then
+  pass "/etc/caddy/Caddyfile present"
+else
+  warn "/etc/caddy/Caddyfile missing — copy from backend/deployment/Caddyfile"
+fi
+
 echo ""
 echo "--- URLs ---"
 APP_URL="$(grep -E '^NEXT_PUBLIC_APP_URL=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d ' \"' || true)"
-echo "  Signup:  ${APP_URL:-http://YOUR_IP:3000}/signup"
-echo "  API:     ${APP_URL%:3000}:8000/health"
+PUBLIC_URL="${APP_URL:-https://kaithi-ai.eduyogi.co}"
+echo "  App:     ${PUBLIC_URL}/"
+echo "  Signup:  ${PUBLIC_URL}/signup"
+echo "  API:     ${PUBLIC_URL}/health"
+echo "  Docs:    ${PUBLIC_URL}/docs"
+
+if [ -n "$PUBLIC_URL" ] && [[ "$PUBLIC_URL" == https://* ]]; then
+  if curl -sfk --max-time 5 "${PUBLIC_URL}/health" >/dev/null 2>&1; then
+    pass "HTTPS /health reachable via domain"
+  else
+    warn "HTTPS /health not reachable yet (DNS, Caddy, or firewall)"
+  fi
+fi
 
 echo ""
 if [ "$ERRORS" -eq 0 ]; then

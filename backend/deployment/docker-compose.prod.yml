@@ -17,7 +17,7 @@ x-common-env: &common-env
   TRAINING_SIMULATION: ${TRAINING_SIMULATION:-false}
   INFERENCE_SIMULATION: ${INFERENCE_SIMULATION:-false}
   MODEL_NAME: ${MODEL_NAME:-kaithi-hindi-llama}
-  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://127.0.0.1,http://localhost:3000}
+  CORS_ORIGINS: ${CORS_ORIGINS:-https://kaithi-ai.eduyogi.co,http://localhost,http://127.0.0.1,http://localhost:3000}
 
 services:
   postgres:
@@ -64,6 +64,8 @@ services:
       - storage_data:/app/data/storage
       - training_data:/app/data/training
       - model_data:/app/data/models
+    ports:
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -134,28 +136,18 @@ services:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
       AI_API_URL: http://backend:8000
-      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost}
-      NEXT_PUBLIC_AI_API_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://kaithi-ai.eduyogi.co}
+      NEXT_PUBLIC_AI_API_URL: ${NEXT_PUBLIC_APP_URL:-https://kaithi-ai.eduyogi.co}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
     depends_on:
       - backend
       - postgres
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
 
-  nginx:
-    image: nginx:1.27-alpine
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./certs:/etc/nginx/certs:ro
-    depends_on:
-      - backend
-      - frontend
+  # Reverse proxy: host-level Caddy (see DEPLOYMENT.md and Caddyfile).
+  # Legacy nginx.conf is kept for reference only — do not run nginx on the host.
 
   prometheus:
     image: prom/prometheus:v2.54.1
