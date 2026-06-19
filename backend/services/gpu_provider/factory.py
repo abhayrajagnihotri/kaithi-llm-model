@@ -32,3 +32,26 @@ def get_gpu_provider() -> GpuProvider:
 def reset_gpu_provider() -> None:
     """Clear cached provider (tests)."""
     get_gpu_provider.cache_clear()
+
+
+def is_gpu_provider_configured(provider_name: str, settings=None) -> bool:
+    """Return True when required credentials exist for the selected provider."""
+    if settings is None:
+        settings = get_settings()
+    name = provider_name.strip().lower()
+    if name == "local":
+        return True
+    if name == "digitalocean":
+        return bool(settings.do_token.strip())
+    if name == "aws":
+        return bool(settings.aws_access_key_id.strip() and settings.aws_secret_access_key.strip())
+    return False
+
+
+def get_gpu_provider_info() -> dict[str, str | bool]:
+    """Resolve active provider from env without calling cloud APIs."""
+    settings = get_settings()
+    name = settings.gpu_provider.strip().lower()
+    if name not in _PROVIDERS:
+        return {"provider": name, "configured": False}
+    return {"provider": name, "configured": is_gpu_provider_configured(name, settings)}

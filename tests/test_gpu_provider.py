@@ -9,7 +9,12 @@ import pytest
 from backend.config.settings import get_settings
 from backend.services.gpu_orchestrator import GpuOrchestratorService
 from backend.services.gpu_provider.base import GpuInstance, GpuInstanceState
-from backend.services.gpu_provider.factory import get_gpu_provider, reset_gpu_provider
+from backend.services.gpu_provider.factory import (
+    get_gpu_provider,
+    get_gpu_provider_info,
+    is_gpu_provider_configured,
+    reset_gpu_provider,
+)
 from backend.services.gpu_provider.local import LocalGpuProvider
 
 
@@ -32,6 +37,141 @@ def test_factory_unknown_provider_raises(monkeypatch):
     monkeypatch.setenv("GPU_PROVIDER", "unknown-cloud")
     with pytest.raises(ValueError, match="Unknown GPU_PROVIDER"):
         get_gpu_provider()
+
+
+def test_factory_selects_digitalocean(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "digitalocean")
+    monkeypatch.setenv("DO_TOKEN", "fake-token")
+    monkeypatch.setenv("DO_REGION", "nyc3")
+    monkeypatch.setenv("DO_GPU_SIZE", "gpu-h100x1-80gb")
+
+    from backend.services.gpu_provider.digitalocean import DigitalOceanGpuProvider
+
+    provider = get_gpu_provider()
+    assert isinstance(provider, DigitalOceanGpuProvider)
+    assert provider.provider_name == "digitalocean"
+
+
+def test_factory_selects_aws(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "aws")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "fake-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
+
+    from backend.services.gpu_provider.aws import AwsGpuProvider
+
+    provider = get_gpu_provider()
+    assert isinstance(provider, AwsGpuProvider)
+    assert provider.provider_name == "aws"
+
+
+def test_provider_info_local(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "local")
+    assert get_gpu_provider_info() == {"provider": "local", "configured": True}
+
+
+def test_provider_info_digitalocean_configured(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "digitalocean")
+    monkeypatch.setenv("DO_TOKEN", "fake-token")
+    info = get_gpu_provider_info()
+    assert info == {"provider": "digitalocean", "configured": True}
+
+
+def test_provider_info_digitalocean_not_configured(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "digitalocean")
+    monkeypatch.delenv("DO_TOKEN", raising=False)
+    info = get_gpu_provider_info()
+    assert info == {"provider": "digitalocean", "configured": False}
+
+
+def test_provider_info_aws_configured(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "aws")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "fake-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
+    info = get_gpu_provider_info()
+    assert info == {"provider": "aws", "configured": True}
+
+
+def test_provider_info_invalid_provider(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "gcp")
+    assert get_gpu_provider_info() == {"provider": "gcp", "configured": False}
+
+
+def test_is_gpu_provider_configured_helper(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "local")
+    settings = get_settings()
+    assert is_gpu_provider_configured("local", settings) is True
+    assert is_gpu_provider_configured("digitalocean", settings) is False
+
+
+def test_gpu_provider_api_local(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "local")
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.gpu import router as gpu_router
+
+    app = FastAPI()
+    app.include_router(gpu_router, prefix="/api")
+    client = TestClient(app)
+
+    response = client.get("/api/gpu/provider")
+    assert response.status_code == 200
+    assert response.json() == {"provider": "local", "configured": True}
+
+
+def test_gpu_provider_api_digitalocean(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "digitalocean")
+    monkeypatch.setenv("DO_TOKEN", "fake-token")
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.gpu import router as gpu_router
+
+    app = FastAPI()
+    app.include_router(gpu_router, prefix="/api")
+    client = TestClient(app)
+
+    response = client.get("/api/gpu/provider")
+    assert response.status_code == 200
+    assert response.json() == {"provider": "digitalocean", "configured": True}
+
+
+def test_gpu_provider_api_aws(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "aws")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "fake-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.gpu import router as gpu_router
+
+    app = FastAPI()
+    app.include_router(gpu_router, prefix="/api")
+    client = TestClient(app)
+
+    response = client.get("/api/gpu/provider")
+    assert response.status_code == 200
+    assert response.json() == {"provider": "aws", "configured": True}
+
+
+def test_gpu_provider_api_invalid_provider(monkeypatch):
+    monkeypatch.setenv("GPU_PROVIDER", "unknown-cloud")
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.gpu import router as gpu_router
+
+    app = FastAPI()
+    app.include_router(gpu_router, prefix="/api")
+    client = TestClient(app)
+
+    response = client.get("/api/gpu/provider")
+    assert response.status_code == 422
+    assert "Unknown GPU_PROVIDER" in response.json()["detail"]
 
 
 def test_local_provider_dispatches_celery(monkeypatch):

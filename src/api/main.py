@@ -17,6 +17,7 @@ from backend.api.admin_users import router as admin_users_router
 from backend.api.dataset_versions import router as dataset_versions_router
 from backend.api.datasets import router as datasets_router
 from backend.api.model import router as model_router
+from backend.api.gpu import router as gpu_router
 from backend.api.training import router as training_router
 from backend.api.translate_prod import router as translate_prod_router
 from backend.config.settings import get_settings
@@ -84,12 +85,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         except StorageError as exc:
             logger.error("Object storage connection failed: %s", exc)
 
-    try:
-        get_ocr_service().load()
-        get_translation_service()
-        logger.info("Legacy ML services pre-warmed.")
-    except Exception as exc:
-        logger.warning("Legacy service pre-warm failed: %s", exc)
+    if settings.inference_simulation:
+        logger.info("INFERENCE_SIMULATION enabled — skipping ML model pre-warm.")
+    else:
+        try:
+            get_ocr_service().load()
+            get_translation_service()
+            logger.info("Legacy ML services pre-warmed.")
+        except Exception as exc:
+            logger.warning("Legacy service pre-warm failed: %s", exc)
 
     yield
     logger.info("Kaithi production platform shutting down.")
@@ -144,6 +148,7 @@ def create_app() -> FastAPI:
     application.include_router(datasets_router, prefix="/api")
     application.include_router(dataset_versions_router, prefix="/api")
     application.include_router(training_router, prefix="/api")
+    application.include_router(gpu_router, prefix="/api")
     application.include_router(translate_prod_router, prefix="/api")
     application.include_router(model_router, prefix="/api")
 

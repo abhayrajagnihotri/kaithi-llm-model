@@ -1,11 +1,10 @@
-version: "3.9"
-
 # Non-secret defaults. Sensitive values (AUTH_SECRET, DO_SPACES_KEY, DO_SPACES_SECRET)
 # are loaded only via env_file: .env to avoid docker-compose mangling special characters (+, /).
 x-common-env: &common-env
   DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
   REDIS_URL: redis://redis:6379/0
-  STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+  STORAGE_BACKEND: local
+  INFERENCE_SIMULATION: "true"
   LOCAL_STORAGE_ROOT: /app/data/storage
   TRAINING_OUTPUT_ROOT: /app/data/training
   TRAINING_SIMULATION: ${TRAINING_SIMULATION:-true}
@@ -53,12 +52,48 @@ services:
       timeout: 3s
       retries: 10
 
+  db-init:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    command: ["/app/db-init.sh"]
+    env_file:
+      - .env
+    environment:
+      <<: *common-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/docker/Dockerfile.frontend
+      target: migrator
+    restart: "no"
+    profiles: ["legacy-migrate"]
+    command:
+      [
+        "npx",
+        "prisma",
+        "migrate",
+        "deploy",
+        "--schema=./prisma/schema.prisma",
+      ]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     build:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000
     ports:
       - "127.0.0.1:8000:8000"
     env_file:
@@ -70,6 +105,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
     volumes:
       - ./data/storage:/app/data/storage
       - ./data/training:/app/data/training
@@ -141,19 +178,6 @@ services:
       redis:
         condition: service_healthy
 
-  migrate:
-    build:
-      context: .
-      dockerfile: backend/docker/Dockerfile.frontend
-      target: migrator
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
-    depends_on:
-      postgres:
-        condition: service_healthy
-
   frontend:
     build:
       context: .
@@ -174,6 +198,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       api:
         condition: service_started
 

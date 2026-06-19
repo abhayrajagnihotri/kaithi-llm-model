@@ -11,6 +11,7 @@ Revises: 004_processing_pipeline
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 revision = "005_dataset_versions"
 down_revision = "004_processing_pipeline"
@@ -18,16 +19,30 @@ branch_labels = None
 depends_on = None
 
 
-dataset_version_status = sa.Enum(
-    "DRAFT", "READY", "ARCHIVED", name="dataset_version_status_enum"
+dataset_version_status = postgresql.ENUM(
+    "DRAFT",
+    "READY",
+    "ARCHIVED",
+    name="dataset_version_status_enum",
+    create_type=False,
 )
 
 
 def upgrade() -> None:
     bind = op.get_bind()
 
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            """
+            DO $$ BEGIN
+                CREATE TYPE dataset_version_status_enum AS ENUM ('DRAFT', 'READY', 'ARCHIVED');
+            EXCEPTION
+                WHEN duplicate_object THEN NULL;
+            END $$;
+            """
+        )
+
     # --- dataset_versions table ---------------------------------------------
-    dataset_version_status.create(bind, checkfirst=True)
     op.create_table(
         "dataset_versions",
         sa.Column("id", sa.String(length=36), primary_key=True),
