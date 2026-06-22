@@ -78,18 +78,27 @@ echo ""
 echo "--- Secrets loaded in API (length check) ---"
 SECRET_LEN="$($DC exec -T api sh -c 'printf %s "$DO_SPACES_SECRET" | wc -c' 2>/dev/null | tr -d ' ' || echo 0)"
 KEY_LEN="$($DC exec -T api sh -c 'printf %s "$DO_SPACES_KEY" | wc -c' 2>/dev/null | tr -d ' ' || echo 0)"
+S3_SECRET_LEN="$($DC exec -T api sh -c 'printf %s "$S3_SECRET_KEY" | wc -c' 2>/dev/null | tr -d ' ' || echo 0)"
+S3_KEY_LEN="$($DC exec -T api sh -c 'printf %s "$S3_ACCESS_KEY" | wc -c' 2>/dev/null | tr -d ' ' || echo 0)"
 AUTH_LEN="$($DC exec -T api sh -c 'printf %s "$AUTH_SECRET" | wc -c' 2>/dev/null | tr -d ' ' || echo 0)"
 
-if [ "${KEY_LEN:-0}" -gt 5 ]; then
-  pass "DO_SPACES_KEY loaded (${KEY_LEN} chars)"
+STORAGE_BACKEND_VAL="$($DC exec -T api printenv STORAGE_BACKEND 2>/dev/null | tr -d '\r' || true)"
+STORAGE_BACKEND_VAL="${STORAGE_BACKEND_VAL:-unknown}"
+
+if [ "$STORAGE_BACKEND_VAL" = "local" ]; then
+  pass "STORAGE_BACKEND=local (filesystem — no S3 credentials required)"
+elif [ "${S3_KEY_LEN:-0}" -gt 5 ] || [ "${KEY_LEN:-0}" -gt 5 ]; then
+  pass "S3 access key loaded ($([ "${S3_KEY_LEN:-0}" -gt 5 ] && echo S3_ACCESS_KEY || echo DO_SPACES_KEY))"
 else
-  fail "DO_SPACES_KEY empty in API container — quote it in .env and restart"
+  fail "S3 access key empty — set S3_ACCESS_KEY or DO_SPACES_KEY in .env (quoted) and restart"
 fi
 
-if [ "${SECRET_LEN:-0}" -gt 10 ]; then
-  pass "DO_SPACES_SECRET loaded (${SECRET_LEN} chars)"
+if [ "$STORAGE_BACKEND_VAL" = "local" ]; then
+  : # skip secret check
+elif [ "${S3_SECRET_LEN:-0}" -gt 10 ] || [ "${SECRET_LEN:-0}" -gt 10 ]; then
+  pass "S3 secret key loaded"
 else
-  fail "DO_SPACES_SECRET empty/truncated — wrap in double quotes in .env and restart"
+  fail "S3 secret empty/truncated — wrap S3_SECRET_KEY or DO_SPACES_SECRET in double quotes in .env"
 fi
 
 if [ "${AUTH_LEN:-0}" -gt 10 ]; then
@@ -162,7 +171,7 @@ if [ -n "$HEALTH_JSON" ]; then
   if echo "$HEALTH_JSON" | grep -q '"storage".*"ok"'; then
     pass "Storage health OK"
   elif echo "$HEALTH_JSON" | grep -q '"storage".*"unavailable"'; then
-    fail "Storage unhealthy — check DO_SPACES_* credentials in .env"
+    fail "Storage unhealthy — check S3_ACCESS_KEY/S3_SECRET_KEY (or DO_SPACES_*) in .env"
   else
     warn "Storage status unknown — inspect /health JSON"
   fi
