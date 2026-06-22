@@ -26,6 +26,10 @@ class TrainingJobItem(BaseModel):
     checkpoint_path: Optional[str] = None
     current_step: Optional[int] = None
     total_steps: Optional[int] = None
+    current_epoch: Optional[int] = None
+    current_loss: Optional[float] = None
+    gpu_config_id: Optional[str] = None
+    estimated_completion_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
@@ -128,6 +132,10 @@ def job_to_item(job: TrainingJob) -> TrainingJobItem:
         checkpoint_path=getattr(job, "checkpoint_path", None),
         current_step=getattr(job, "current_step", None),
         total_steps=getattr(job, "total_steps", None),
+        current_epoch=getattr(job, "current_epoch", None),
+        current_loss=getattr(job, "current_loss", None),
+        gpu_config_id=getattr(job, "gpu_config_id", None),
+        estimated_completion_at=getattr(job, "estimated_completion_at", None),
         created_at=getattr(job, "created_at", None),
         started_at=job.started_at,
         completed_at=job.completed_at,

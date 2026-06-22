@@ -123,6 +123,10 @@ class ModelServer:
                     self._model_path = str(local_checkpoint)
                 except Exception as exc:
                     logger.warning("Could not resolve checkpoint for %s: %s", model_path, exc)
+                    if settings.is_production_runtime:
+                        raise RuntimeError(
+                            f"Failed to load deployed model checkpoint: {exc}"
+                        ) from exc
 
             try:
                 import torch
@@ -155,6 +159,14 @@ class ModelServer:
                     self._model_path or "default-config",
                 )
             except Exception as exc:
+                if settings.is_production_runtime:
+                    logger.error("Model load failed in production runtime: %s", exc)
+                    self._loaded = False
+                    self._translator = None
+                    raise RuntimeError(
+                        "Failed to load production model weights. "
+                        "Verify checkpoint path and GPU availability."
+                    ) from exc
                 logger.warning("Falling back to simulation model (%s)", exc)
                 self._simulation = True
                 self._translator = _SimulationTranslator(self._model_name, self._version)

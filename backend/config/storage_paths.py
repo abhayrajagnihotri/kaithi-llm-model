@@ -32,6 +32,15 @@ class StoragePathSettings(BaseSettings):
         alias="STORAGE_FOLDER_PROCESSED_DATASETS",
     )
     folder_models: str = Field(default="kaithi-models", alias="STORAGE_FOLDER_MODELS")
+    folder_base_models: str = Field(
+        default="kaithi-models/base_models", alias="STORAGE_FOLDER_BASE_MODELS"
+    )
+    folder_checkpoints: str = Field(
+        default="kaithi-models/checkpoints", alias="STORAGE_FOLDER_CHECKPOINTS"
+    )
+    folder_deployed: str = Field(
+        default="kaithi-models/deployed", alias="STORAGE_FOLDER_DEPLOYED"
+    )
 
 
 @lru_cache

@@ -4,7 +4,11 @@ x-common-env: &common-env
   DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
   REDIS_URL: redis://redis:6379/0
   STORAGE_BACKEND: local
-  INFERENCE_SIMULATION: "true"
+  INFERENCE_SIMULATION: ${INFERENCE_SIMULATION:-true}
+  MODEL_RUNTIME: ${MODEL_RUNTIME:-simulation}
+  MODEL_CACHE_ROOT: /app/data/models
+  HUGGINGFACE_TOKEN: ${HUGGINGFACE_TOKEN:-}
+  CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
   LOCAL_STORAGE_ROOT: /app/data/storage
   TRAINING_OUTPUT_ROOT: /app/data/training
   TRAINING_SIMULATION: ${TRAINING_SIMULATION:-true}
@@ -113,6 +117,39 @@ services:
     volumes:
       - ./data/storage:/app/data/storage
       - ./data/training:/app/data/training
+      - ./data/models:/app/data/models
+
+  model-server:
+    build:
+      context: .
+      dockerfile: backend/docker/Dockerfile.model-server
+    restart: unless-stopped
+    profiles: ["gpu"]
+    ports:
+      - "127.0.0.1:8001:8001"
+    env_file:
+      - .env
+    environment:
+      <<: *common-env
+      MODEL_RUNTIME: ${MODEL_RUNTIME:-real}
+      INFERENCE_SIMULATION: "false"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    volumes:
+      - ./data/models:/app/data/models
+      - ./data/training:/app/data/training
 
   worker:
     build:
@@ -165,6 +202,7 @@ services:
     volumes:
       - ./data/storage:/app/data/storage
       - ./data/training:/app/data/training
+      - ./data/models:/app/data/models
 
   beat:
     build:

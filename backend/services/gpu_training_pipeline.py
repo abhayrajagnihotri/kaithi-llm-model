@@ -124,6 +124,8 @@ class GpuTrainingPipelineService:
                 model_name=model_name,
                 promote_to_production=False,
                 status=ModelRegistryStatus.TRAINED,
+                base_model=fine_tune.base_model,
+                gpu_used=train_result.device if hasattr(train_result, "device") else None,
             )
 
             self._set_status(job, TrainingJobStatus.COMPLETED, 100.0)

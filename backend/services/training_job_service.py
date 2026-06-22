@@ -189,6 +189,43 @@ class TrainingJobService:
             pass
         return job
 
+    def pause_job(self, db: Session, job_id: str) -> TrainingJob:
+        job = self.get_job(db, job_id)
+        if job is None:
+            raise TrainingJobError("Training job not found.")
+        if job.status != TrainingJobStatus.TRAINING_RUNNING:
+            raise TrainingJobError(
+                f"Only running jobs can be paused (status={job.status.value})."
+            )
+        job.status = TrainingJobStatus.PAUSED
+        job.paused_at = datetime.now(timezone.utc)
+        self._append_log(job, "Training paused by admin.")
+        db.commit()
+        db.refresh(job)
+        return job
+
+    def resume_job(self, db: Session, job_id: str) -> TrainingJob:
+        job = self.get_job(db, job_id)
+        if job is None:
+            raise TrainingJobError("Training job not found.")
+        if job.status != TrainingJobStatus.PAUSED:
+            raise TrainingJobError(
+                f"Only paused jobs can be resumed (status={job.status.value})."
+            )
+        job.status = TrainingJobStatus.TRAINING_RUNNING
+        job.paused_at = None
+        self._append_log(job, "Training resumed by admin.")
+        db.commit()
+        db.refresh(job)
+        self._dispatch_gpu_training(job.id)
+        return job
+
+    def get_training_logs(self, db: Session, job_id: str) -> str:
+        job = self.get_job(db, job_id)
+        if job is None:
+            raise TrainingJobError("Training job not found.")
+        return job.training_logs or ""
+
     # ----------------------------------------------------------------- helpers
 
     def _create_job_record(

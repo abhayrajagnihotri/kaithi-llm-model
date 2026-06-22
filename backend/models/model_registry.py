@@ -46,6 +46,12 @@ class ModelRegistry(Base):
     accuracy: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     training_job_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     dataset_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    base_model: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    training_status: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    checkpoint_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    gpu_used: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    training_logs: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    deployment_status: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     evaluation_report_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[ModelRegistryStatus] = mapped_column(
         Enum(ModelRegistryStatus, name="model_registry_status_enum", native_enum=True),

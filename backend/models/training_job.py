@@ -21,6 +21,7 @@ class TrainingJobStatus(str, enum.Enum):
     DATASET_PREPARATION = "DATASET_PREPARATION"
     LOADING_MODEL = "LOADING_MODEL"
     TRAINING_RUNNING = "TRAINING_RUNNING"
+    PAUSED = "PAUSED"
     EVALUATION = "EVALUATION"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -32,6 +33,7 @@ ACTIVE_TRAINING_STATUSES = {
     TrainingJobStatus.DATASET_PREPARATION,
     TrainingJobStatus.LOADING_MODEL,
     TrainingJobStatus.TRAINING_RUNNING,
+    TrainingJobStatus.PAUSED,
     TrainingJobStatus.EVALUATION,
 }
 
@@ -85,3 +87,10 @@ class TrainingJob(Base):
     dataset_ids_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     output_model_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     evaluation_report_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    gpu_config_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    current_epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    current_loss: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    estimated_completion_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    paused_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

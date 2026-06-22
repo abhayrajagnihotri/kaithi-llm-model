@@ -3,6 +3,7 @@ export type TrainingJobStatus =
   | "DATASET_PREPARATION"
   | "LOADING_MODEL"
   | "TRAINING_RUNNING"
+  | "PAUSED"
   | "EVALUATION"
   | "COMPLETED"
   | "FAILED"
@@ -36,6 +37,10 @@ export interface TrainingJob {
   checkpointPath: string | null;
   currentStep: number | null;
   totalSteps: number | null;
+  currentEpoch: number | null;
+  currentLoss: number | null;
+  gpuConfigId: string | null;
+  estimatedCompletionAt: string | null;
   createdAt: string | null;
   startedAt: string | null;
   completedAt: string | null;

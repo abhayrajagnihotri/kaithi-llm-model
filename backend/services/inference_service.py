@@ -97,7 +97,7 @@ class InferenceService:
 
         if deployed is None:
             raise InferenceError(
-                "No deployed model is available. An admin must approve and deploy a model first."
+                "No trained model deployed. An admin must complete training and deploy a model first."
             )
         if not deployed.path:
             raise InferenceError("Deployed model has no checkpoint path configured.")

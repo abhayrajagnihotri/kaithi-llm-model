@@ -103,10 +103,12 @@ class ModelRegistryService:
         model_name: str,
         promote_to_production: bool = False,
         status: ModelRegistryStatus | None = None,
+        base_model: str | None = None,
+        gpu_used: str | None = None,
     ) -> ModelRegistry:
         if not job.output_model_path:
             raise ValueError("Training job missing output path.")
-        return self.register_model(
+        entry = self.register_model(
             db,
             model_name=model_name,
             version=job.model_version,
@@ -118,6 +120,15 @@ class ModelRegistryService:
             promote_to_production=promote_to_production,
             status=status,
         )
+        entry.base_model = base_model
+        entry.checkpoint_path = job.checkpoint_path or job.output_model_path
+        entry.gpu_used = gpu_used
+        entry.training_logs = job.training_logs
+        entry.training_status = "Completed" if job.status.value == "COMPLETED" else job.status.value
+        entry.deployment_status = entry.status.value
+        db.commit()
+        db.refresh(entry)
+        return entry
 
     def get_model(self, db: Session, model_id: str) -> ModelRegistry | None:
         return db.get(ModelRegistry, model_id)

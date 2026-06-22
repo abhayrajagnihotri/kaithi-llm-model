@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Cpu, Play, Rocket, XCircle } from "lucide-react";
+import { Cpu, Pause, Play, Rocket, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { AdminShell } from "@/components/layout/AdminShell";
@@ -12,8 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { fetchDatasetVersions } from "@/lib/api/dataset-version-client";
+import { pauseTrainingJob, resumeTrainingJob, stopTrainingJob } from "@/lib/api/mlops-client";
 import {
-  cancelTrainingJob,
   fetchTrainingJobs,
   startModelTraining,
 } from "@/lib/api/training-client";
@@ -25,6 +25,7 @@ const statusVariant: Record<TrainingJobStatus, "approved" | "pending" | "rejecte
   DATASET_PREPARATION: "default",
   LOADING_MODEL: "default",
   TRAINING_RUNNING: "default",
+  PAUSED: "secondary",
   EVALUATION: "default",
   COMPLETED: "approved",
   FAILED: "rejected",
@@ -95,11 +96,37 @@ export default function AdminTrainingPage() {
   const handleCancel = async (jobId: string) => {
     setBusyId(jobId);
     try {
-      await cancelTrainingJob(jobId);
-      toast.success("Training job cancelled.");
+      await stopTrainingJob(jobId);
+      toast.success("Training job stopped.");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Cancel failed.");
+      toast.error(error instanceof Error ? error.message : "Stop failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePause = async (jobId: string) => {
+    setBusyId(jobId);
+    try {
+      await pauseTrainingJob(jobId);
+      toast.success("Training paused.");
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Pause failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleResume = async (jobId: string) => {
+    setBusyId(jobId);
+    try {
+      await resumeTrainingJob(jobId);
+      toast.success("Training resumed.");
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Resume failed.");
     } finally {
       setBusyId(null);
     }
@@ -259,14 +286,35 @@ export default function AdminTrainingPage() {
                               </Button>
                             </Link>
                             {TERMINAL.includes(job.status) ? null : (
-                              <Button
-                                size="sm"
-                                variant="danger"
-                                loading={busyId === job.jobId}
-                                onClick={() => handleCancel(job.jobId)}
-                              >
-                                <XCircle className="h-4 w-4" />
-                              </Button>
+                              <>
+                                {job.status === "TRAINING_RUNNING" ? (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={busyId === job.jobId}
+                                    onClick={() => handlePause(job.jobId)}
+                                  >
+                                    <Pause className="h-4 w-4" />
+                                  </Button>
+                                ) : null}
+                                {job.status === "PAUSED" ? (
+                                  <Button
+                                    size="sm"
+                                    loading={busyId === job.jobId}
+                                    onClick={() => handleResume(job.jobId)}
+                                  >
+                                    <Play className="h-4 w-4" />
+                                  </Button>
+                                ) : null}
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  loading={busyId === job.jobId}
+                                  onClick={() => handleCancel(job.jobId)}
+                                >
+                                  <XCircle className="h-4 w-4" />
+                                </Button>
+                              </>
                             )}
                           </div>
                         </td>

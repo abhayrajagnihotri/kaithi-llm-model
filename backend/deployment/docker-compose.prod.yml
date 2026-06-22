@@ -16,6 +16,7 @@ x-common-env: &common-env
   TRAINING_ENABLED: ${TRAINING_ENABLED:-true}
   TRAINING_SIMULATION: ${TRAINING_SIMULATION:-false}
   INFERENCE_SIMULATION: ${INFERENCE_SIMULATION:-false}
+  MODEL_RUNTIME: ${MODEL_RUNTIME:-real}
   MODEL_NAME: ${MODEL_NAME:-kaithi-hindi-llama}
   CORS_ORIGINS: ${CORS_ORIGINS:-https://kaithi-ai.eduyogi.co,http://localhost,http://127.0.0.1,http://localhost:3000}
 

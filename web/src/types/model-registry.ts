@@ -16,6 +16,12 @@ export interface RegistryModel {
   version: string;
   trainingJobId: string | null;
   datasetVersion: string | null;
+  baseModel: string | null;
+  trainingStatus: string | null;
+  checkpointPath: string | null;
+  gpuUsed: string | null;
+  trainingLogs: string | null;
+  deploymentStatus: string | null;
   path: string;
   accuracy: number;
   evaluationReportPath: string | null;

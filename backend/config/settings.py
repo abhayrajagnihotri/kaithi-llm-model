@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     training_enabled: bool = Field(default=False, alias="TRAINING_ENABLED")
     model_name: str = Field(default="kaithi-hindi-llama", alias="MODEL_NAME")
     model_version: str = Field(default="1.0.0", alias="MODEL_VERSION")
+    model_runtime: str = Field(default="", alias="MODEL_RUNTIME")
     training_simulation: bool = Field(default=True, alias="TRAINING_SIMULATION")
     training_output_root: str = Field(default="./data/training", alias="TRAINING_OUTPUT_ROOT")
     training_validation_split: float = Field(default=0.1, alias="TRAINING_VALIDATION_SPLIT")
@@ -76,7 +77,7 @@ class Settings(BaseSettings):
 
     # Fine-tuning defaults (overridable per job via POST /training/start)
     base_model_name: str = Field(
-        default="TinyLlama/TinyLlama-1.1B-Chat-v1.0", alias="BASE_MODEL_NAME"
+        default="meta-llama/Meta-Llama-3.1-8B-Instruct", alias="BASE_MODEL_NAME"
     )
     training_epochs: int = Field(default=3, alias="TRAINING_EPOCHS")
     training_batch_size: int = Field(default=4, alias="TRAINING_BATCH_SIZE")
@@ -121,7 +122,9 @@ class Settings(BaseSettings):
 
     # Production inference
     inference_simulation: bool = Field(default=True, alias="INFERENCE_SIMULATION")
-    model_cache_root: str = Field(default="./data/model-cache", alias="MODEL_CACHE_ROOT")
+    model_cache_root: str = Field(default="./data/models", alias="MODEL_CACHE_ROOT")
+    huggingface_token: str = Field(default="", alias="HUGGINGFACE_TOKEN")
+    credential_encryption_key: str = Field(default="", alias="CREDENTIAL_ENCRYPTION_KEY")
 
     # Rate limiting
     rate_limit_enabled: bool = Field(default=True, alias="RATE_LIMIT_ENABLED")
@@ -138,9 +141,20 @@ class Settings(BaseSettings):
     storage_backend: str = Field(default="local", alias="STORAGE_BACKEND")
     local_storage_root: str = Field(default="./data/storage", alias="LOCAL_STORAGE_ROOT")
 
+    @model_validator(mode="after")
+    def apply_model_runtime(self) -> "Settings":
+        runtime = self.model_runtime.strip().lower()
+        if runtime == "real":
+            object.__setattr__(self, "inference_simulation", False)
+            object.__setattr__(self, "training_simulation", False)
+        elif runtime == "simulation":
+            object.__setattr__(self, "inference_simulation", True)
+            object.__setattr__(self, "training_simulation", True)
+        return self
+
     @property
-    def max_upload_bytes(self) -> int:
-        return self.max_upload_size_mb * 1024 * 1024
+    def is_production_runtime(self) -> bool:
+        return not self.inference_simulation and not self.training_simulation
 
     @property
     def broker_url(self) -> str:

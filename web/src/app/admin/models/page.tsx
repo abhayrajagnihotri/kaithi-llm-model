@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Box, Rocket, ShieldCheck } from "lucide-react";
+import { Box, Download, Rocket, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { ModelDetailModal } from "@/components/admin/ModelDetailModal";
@@ -9,7 +9,9 @@ import { AdminShell } from "@/components/layout/AdminShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { downloadBaseModel, fetchBaseModels } from "@/lib/api/mlops-client";
 import {
   approveModel,
   archiveModel,
@@ -17,6 +19,7 @@ import {
   fetchActiveModel,
   fetchRegistryModels,
 } from "@/lib/api/model-registry-client";
+import type { BaseModelRecord } from "@/types/mlops";
 import type { RegistryModel } from "@/types/model-registry";
 
 function statusVariant(
@@ -43,12 +46,16 @@ export default function AdminModelsPage() {
   const [selectedModel, setSelectedModel] = useState<RegistryModel | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [baseModels, setBaseModels] = useState<BaseModelRecord[]>([]);
+  const [downloadName, setDownloadName] = useState("llama-3.1-8b");
+  const [downloading, setDownloading] = useState(false);
 
   const load = useCallback(() => {
-    return Promise.all([fetchRegistryModels(), fetchActiveModel()])
-      .then(([modelList, active]) => {
+    return Promise.all([fetchRegistryModels(), fetchActiveModel(), fetchBaseModels()])
+      .then(([modelList, active, baseList]) => {
         setModels(modelList);
         setActiveModel(active);
+        setBaseModels(baseList);
       })
       .catch((error) => {
         toast.error(error instanceof Error ? error.message : "Failed to load models.");
@@ -85,6 +92,23 @@ export default function AdminModelsPage() {
     setModalOpen(true);
   };
 
+  const handleDownloadBaseModel = async () => {
+    setDownloading(true);
+    try {
+      await downloadBaseModel({
+        name: "kaithi-llama-base",
+        baseModel: downloadName,
+        version: "1.0.0",
+      });
+      toast.success("Llama base model download queued.");
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Download failed.");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   if (loading) {
     return <LoadingSpinner fullScreen label="Loading model registry..." />;
   }
@@ -95,6 +119,67 @@ export default function AdminModelsPage() {
       description="Manage trained model versions through the full lifecycle. All promotions are admin-controlled."
     >
       <div className="space-y-8">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Download className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+              Download Base Model
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Download Llama 3.1 8B from HuggingFace. Set HUGGINGFACE_TOKEN in server env for
+              gated models.
+            </p>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-[240px]">
+                <Input
+                  label="Base model key"
+                  value={downloadName}
+                  onChange={(e) => setDownloadName(e.target.value)}
+                  placeholder="llama-3.1-8b"
+                />
+              </div>
+              <Button loading={downloading} onClick={() => void handleDownloadBaseModel()}>
+                <Download className="h-4 w-4" />
+                Download Llama 3.1 8B
+              </Button>
+            </div>
+            {baseModels.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-700">
+                      <th className="px-3 py-2">Name</th>
+                      <th className="px-3 py-2">HuggingFace ID</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Progress</th>
+                      <th className="px-3 py-2">Size</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {baseModels.map((base) => (
+                      <tr key={base.id} className="border-b border-slate-100 dark:border-slate-800">
+                        <td className="px-3 py-3 font-medium">{base.name}</td>
+                        <td className="px-3 py-3 font-mono text-xs">{base.huggingfaceId}</td>
+                        <td className="px-3 py-3">
+                          <Badge variant={base.status === "READY" ? "approved" : "pending"}>
+                            {base.status}
+                          </Badge>
+                        </td>
+                        <td className="px-3 py-3 tabular-nums">{Math.round(base.downloadProgress)}%</td>
+                        <td className="px-3 py-3 tabular-nums">
+                          {base.sizeGb ? `${base.sizeGb} GB` : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">

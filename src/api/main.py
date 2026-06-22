@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.api.admin_mlops import router as admin_mlops_router
 from backend.api.model_registry import router as model_registry_router
 from backend.api.evaluation import router as evaluation_router
 from backend.api.admin_users import router as admin_users_router
@@ -86,7 +87,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             logger.error("Object storage connection failed: %s", exc)
 
     if settings.inference_simulation:
-        logger.info("INFERENCE_SIMULATION enabled — skipping ML model pre-warm.")
+        logger.info("Simulation runtime — skipping ML model pre-warm.")
     else:
         try:
             get_ocr_service().load()
@@ -143,6 +144,7 @@ def create_app() -> FastAPI:
     application.include_router(ocr_router)
     application.include_router(translate_router)
     application.include_router(model_registry_router, prefix="/api")
+    application.include_router(admin_mlops_router)
     application.include_router(evaluation_router, prefix="/api")
     application.include_router(admin_users_router, prefix="/api")
     application.include_router(datasets_router, prefix="/api")

@@ -77,10 +77,11 @@ class ModelLifecycleService:
         model.status = ModelRegistryStatus.DEPLOYED
         model.deployed_at = now
         model.updated_at = now
+        model.deployment_status = "DEPLOYED"
         db.commit()
         db.refresh(model)
 
-        self._server.reload_model(
+        reload_ok = self._server.reload_model(
             model_path=model.path,
             model_name=model.model_name,
             version=model.version,
@@ -88,6 +89,10 @@ class ModelLifecycleService:
             created_at=model.created_at,
             registry_id=model.id,
         )
+        if not reload_ok:
+            raise ModelLifecycleError("Model server reload failed after deploy.")
+        if not self._server.is_ready:
+            raise ModelLifecycleError("Model server health check failed — model not loaded.")
         logger.info(
             "Deployed model %s v%s — previous active models archived.",
             model.model_name,
