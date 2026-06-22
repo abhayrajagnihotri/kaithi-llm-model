@@ -134,15 +134,18 @@ export default function AdminGpuPage() {
     }
     setSavingCreds(true);
     try {
-      const credField =
-        credentialProvider === "aws"
-          ? { access_key: apiKey.split(":")[0], secret_key: apiKey.split(":")[1] ?? "" }
-          : credentialProvider === "runpod"
-            ? { api_key: apiKey }
-            : { api_token: apiKey };
+      let credentials: Record<string, string>;
+      if (credentialProvider === "aws") {
+        const [accessKey, secretKey = ""] = apiKey.split(":");
+        credentials = { access_key: accessKey, secret_key: secretKey };
+      } else if (credentialProvider === "runpod") {
+        credentials = { api_key: apiKey };
+      } else {
+        credentials = { api_token: apiKey };
+      }
       await saveCloudProviderCredentials({
         providerName: credentialProvider,
-        credentials: credField,
+        credentials,
       });
       toast.success(`${credentialProvider} credentials saved (encrypted).`);
       setApiKey("");
