@@ -17,40 +17,24 @@ def _database_url() -> str:
     return url
 
 
+def _table_exists(conn: psycopg.Connection, table_name: str) -> bool:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name = %s
+            """,
+            (table_name,),
+        )
+        return cur.fetchone() is not None
+
+
 def _users_table_exists(conn: psycopg.Connection) -> bool:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT 1
-            FROM information_schema.tables
-            WHERE table_schema = 'public' AND table_name = 'users'
-            """
-        )
-        return cur.fetchone() is not None
+    return _table_exists(conn, "users")
 
 
-def _prisma_migration_applied(conn: psycopg.Connection) -> bool:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT 1
-            FROM information_schema.tables
-            WHERE table_schema = 'public' AND table_name = '_prisma_migrations'
-            """
-        )
-        if cur.fetchone() is None:
-            return False
-        cur.execute(
-            """
-            SELECT 1
-            FROM "_prisma_migrations"
-            WHERE migration_name = '20250612000000_init'
-            """
-        )
-        return cur.fetchone() is not None
-
-
-def _mark_prisma_migration_applied(conn: psycopg.Connection) -> None:
+def _mark_prisma_migration_applied(conn: psycopg.Connection, migration_name: str) -> None:
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -71,15 +55,27 @@ def _mark_prisma_migration_applied(conn: psycopg.Connection) -> None:
             INSERT INTO "_prisma_migrations" (
                 id, checksum, finished_at, migration_name, applied_steps_count
             )
-            SELECT %s, 'manual-baseline', now(), '20250612000000_init', 1
+            SELECT %s, 'manual-baseline', now(), %s, 1
             WHERE NOT EXISTS (
                 SELECT 1 FROM "_prisma_migrations"
-                WHERE migration_name = '20250612000000_init'
+                WHERE migration_name = %s
             )
             """,
-            (str(uuid.uuid4()),),
+            (str(uuid.uuid4()), migration_name, migration_name),
         )
     conn.commit()
+
+
+def _apply_migration_sql(conn: psycopg.Connection, migration_name: str) -> None:
+    migration_sql = Path(f"/app/web/prisma/migrations/{migration_name}/migration.sql")
+    if not migration_sql.is_file():
+        print(f"  WARNING: migration SQL not found at {migration_sql}")
+        return
+    print(f"→ Applying Prisma migration {migration_name}")
+    with conn.cursor() as cur:
+        cur.execute(migration_sql.read_text())
+    conn.commit()
+    _mark_prisma_migration_applied(conn, migration_name)
 
 
 def main() -> int:
@@ -92,20 +88,21 @@ def main() -> int:
 
     url = _database_url()
     with psycopg.connect(url) as conn:
-        if _users_table_exists(conn):
+        if not _users_table_exists(conn):
+            print("→ Applying Prisma users schema via SQL")
+            _apply_migration_sql(conn, "20250612000000_init")
+            print("→ Prisma users schema ready")
+        else:
             print("→ users table already exists")
-            if not _prisma_migration_applied(conn):
-                print("→ Marking Prisma migration as applied")
-                _mark_prisma_migration_applied(conn)
-            return 0
+            _mark_prisma_migration_applied(conn, "20250612000000_init")
 
-        print("→ Applying Prisma users schema via SQL")
-        sql = migration_sql.read_text()
-        with conn.cursor() as cur:
-            cur.execute(sql)
-        conn.commit()
-        _mark_prisma_migration_applied(conn)
-        print("→ Prisma users schema ready")
+        if not _table_exists(conn, "role_change_audits"):
+            _apply_migration_sql(conn, "20250622000000_role_change_audit")
+            print("→ role_change_audits table ready")
+        else:
+            print("→ role_change_audits table already exists")
+            _mark_prisma_migration_applied(conn, "20250622000000_role_change_audit")
+
         return 0
 
 

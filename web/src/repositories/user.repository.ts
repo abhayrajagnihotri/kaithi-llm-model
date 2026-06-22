@@ -64,6 +64,17 @@ export async function findPublicUserById(id: string): Promise<PublicUserRecord |
   });
 }
 
+export async function updateUserRole(
+  id: string,
+  role: Role,
+): Promise<PublicUserRecord> {
+  return prisma.user.update({
+    where: { id },
+    data: { role },
+    select: publicUserSelect,
+  });
+}
+
 export async function findUsersByIds(ids: string[]): Promise<User[]> {
   if (ids.length === 0) {
     return [];

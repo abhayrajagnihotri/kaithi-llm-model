@@ -32,6 +32,21 @@ model User {
   @@map("users")
 }
 
+model RoleChangeAudit {
+  id           String   @id @default(cuid())
+  targetUserId String
+  targetEmail  String
+  adminUserId  String
+  adminEmail   String
+  previousRole Role
+  newRole      Role
+  createdAt    DateTime @default(now())
+
+  @@index([targetUserId])
+  @@index([adminUserId])
+  @@map("role_change_audits")
+}
+
 model DatasetEntry {
   id               String        @id @default(cuid())
   userId           String

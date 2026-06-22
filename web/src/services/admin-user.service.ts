@@ -1,8 +1,10 @@
 import { ApiError } from "@/lib/api/errors";
 import { backendFetch } from "@/lib/api/backend-proxy";
+import { createRoleChangeAudit } from "@/repositories/role-audit.repository";
 import {
   findAllUsers,
   findPublicUserById,
+  updateUserRole,
   type PublicUserRecord,
 } from "@/repositories/user.repository";
 import type {
@@ -11,6 +13,7 @@ import type {
   AdminUserListItem,
   AdminUserUpload,
 } from "@/types/admin-user";
+import type { SessionUser, UserRole } from "@/types/user";
 
 function toListItem(user: PublicUserRecord): AdminUserListItem {
   return {
@@ -103,4 +106,47 @@ export async function getAdminUserDetail(userId: string): Promise<AdminUserDetai
     activity,
     uploads,
   };
+}
+
+export async function updateAdminUserRole(
+  admin: SessionUser,
+  userId: string,
+  newRole: UserRole,
+): Promise<AdminUserListItem> {
+  if (admin.id === userId && admin.role === "admin" && newRole === "user") {
+    throw new ApiError(403, "You cannot remove your own admin access.");
+  }
+
+  const existing = await findPublicUserById(userId);
+
+  if (!existing) {
+    throw new ApiError(404, "User not found.");
+  }
+
+  if (existing.role === newRole) {
+    throw new ApiError(400, `User is already assigned the ${newRole.toUpperCase()} role.`);
+  }
+
+  const updated = await updateUserRole(userId, newRole);
+
+  await createRoleChangeAudit({
+    targetUserId: updated.id,
+    targetEmail: updated.email,
+    adminUserId: admin.id,
+    adminEmail: admin.email,
+    previousRole: existing.role,
+    newRole: updated.role,
+  });
+
+  console.info("[admin/users/role] Role updated", {
+    adminUserId: admin.id,
+    adminEmail: admin.email,
+    targetUserId: updated.id,
+    targetEmail: updated.email,
+    previousRole: existing.role,
+    newRole: updated.role,
+    timestamp: new Date().toISOString(),
+  });
+
+  return toListItem(updated);
 }

@@ -6,6 +6,11 @@ RUN npm ci
 
 FROM node:20-alpine AS builder
 WORKDIR /app
+# Next.js build evaluates server modules that require Prisma env vars.
+ARG DATABASE_URL=postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
+ARG AUTH_SECRET=build-time-placeholder
+ENV DATABASE_URL=$DATABASE_URL
+ENV AUTH_SECRET=$AUTH_SECRET
 COPY --from=deps /app/node_modules ./node_modules
 COPY web/ .
 RUN npx prisma generate && npm run build

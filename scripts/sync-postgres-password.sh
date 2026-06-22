@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Ensure Docker clients can connect with postgres:postgres (fixes recurring P1000 errors).
+# Manual fallback — password sync runs automatically when the postgres container starts.
+# Use only if login/signup still report database auth errors after docker compose up.
 # Usage:  ./scripts/sync-postgres-password.sh
 set -euo pipefail
 

@@ -27,6 +27,8 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    entrypoint: ["/usr/local/bin/postgres-entrypoint-wrapper.sh"]
+    command: ["postgres"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -35,6 +37,7 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./backend/docker/postgres-entrypoint-wrapper.sh:/usr/local/bin/postgres-entrypoint-wrapper.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d kaithi_ai"]
       interval: 5s
