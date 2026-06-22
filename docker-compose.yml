@@ -59,10 +59,34 @@ services:
       timeout: 3s
       retries: 10
 
-  db-init:
+  # Single Python image — built once via `api`; other services reuse it.
+  api:
     build:
       context: .
       dockerfile: Dockerfile
+    image: kaithi-llm-model-api:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    environment:
+      <<: *common-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./data/storage:/app/data/storage
+      - ./data/training:/app/data/training
+      - ./data/models:/app/data/models
+      - ./backend/alembic/versions:/app/backend/alembic/versions:ro
+
+  db-init:
+    image: kaithi-llm-model-api:latest
     restart: "no"
     command: ["/app/db-init.sh"]
     env_file:
@@ -95,30 +119,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8000:8000"
-    env_file:
-      - .env
-    environment:
-      <<: *common-env
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      db-init:
-        condition: service_completed_successfully
-    volumes:
-      - ./data/storage:/app/data/storage
-      - ./data/training:/app/data/training
-      - ./data/models:/app/data/models
-      - ./backend/alembic/versions:/app/backend/alembic/versions:ro
 
   model-server:
     build:
@@ -153,9 +153,7 @@ services:
       - ./data/training:/app/data/training
 
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: kaithi-llm-model-api:latest
     restart: unless-stopped
     command: celery -A backend.workers.celery_app.celery_app worker --loglevel=info
     env_file:
@@ -172,6 +170,7 @@ services:
     volumes:
       - ./data/storage:/app/data/storage
       - ./data/training:/app/data/training
+      - ./data/models:/app/data/models
 
   # Optional: dedicated GPU training worker (polls for admin-created jobs).
   # Start only on CUDA-capable hosts: docker-compose up -d gpu_worker
@@ -206,9 +205,7 @@ services:
       - ./data/models:/app/data/models
 
   beat:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: kaithi-llm-model-api:latest
     restart: unless-stopped
     command: celery -A backend.workers.celery_app.celery_app beat --loglevel=info
     env_file:

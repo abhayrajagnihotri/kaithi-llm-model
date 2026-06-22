@@ -75,7 +75,7 @@ if [ "${REBUILD_NO_CACHE:-}" = "1" ]; then
   BUILD_FLAGS+=(--no-cache)
   echo "  REBUILD_NO_CACHE=1 — rebuilding without Docker layer cache"
 fi
-$DC build "${BUILD_FLAGS[@]}" api worker beat frontend migrate
+$DC build "${BUILD_FLAGS[@]}" api frontend
 
 if [ -d .git ]; then
   echo "  Git commit: $(git log -1 --oneline 2>/dev/null || echo 'unknown')"
