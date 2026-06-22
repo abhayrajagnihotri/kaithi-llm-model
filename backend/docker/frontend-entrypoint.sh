@@ -31,12 +31,7 @@ if command -v nc >/dev/null 2>&1; then
 fi
 
 echo "→ Verifying PostgreSQL credentials..."
-node <<'NODE' || {
-  echo "ERROR: DATABASE_URL password does not match PostgreSQL."
-  echo "       On the VPS run: ./scripts/ensure-postgres-credentials.sh"
-  echo "       Then: docker compose up -d --force-recreate frontend"
-  exit 1
-}
+if ! node <<'NODE'
 const { Client } = require("pg");
 
 (async () => {
@@ -50,6 +45,12 @@ const { Client } = require("pg");
   }
 })();
 NODE
+then
+  echo "ERROR: DATABASE_URL password does not match PostgreSQL."
+  echo "       On the VPS run: ./scripts/ensure-postgres-credentials.sh"
+  echo "       Then: docker compose up -d --force-recreate frontend"
+  exit 1
+fi
 
 echo "→ Starting Next.js on ${HOSTNAME:-0.0.0.0}:${PORT:-3000}..."
 exec node server.js

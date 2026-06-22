@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
-import { Prisma } from "@prisma/client";
 
+import { mapDatabaseError } from "@/lib/api/db-errors";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api/errors";
 import {
   applySessionCookieToResponse,
@@ -45,29 +45,9 @@ export async function POST(request: NextRequest) {
 
     return response;
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      if (error.code === "P2021") {
-        console.error("[auth/signup] Missing database table:", error.meta);
-        return apiError(
-          "Database is not ready yet. Wait a minute and try again, or contact support.",
-          503,
-        );
-      }
-    }
-    if (error instanceof Prisma.PrismaClientInitializationError) {
-      console.error("[auth/signup] Database connection failed:", error.message);
-      return apiError(
-        "Database connection failed. Please try again shortly.",
-        503,
-      );
-    }
-    if (error instanceof Error && error.message.includes("DATABASE_URL")) {
-      console.error("[auth/signup] Missing DATABASE_URL:", error.message);
-      return apiError("Server configuration error. Contact support.", 503);
-    }
-    if (error instanceof Error && error.message.includes("AUTH_SECRET")) {
-      console.error("[auth/signup] Missing AUTH_SECRET:", error.message);
-      return apiError("Server configuration error. Contact support.", 503);
+    const dbError = mapDatabaseError(error);
+    if (dbError) {
+      return dbError;
     }
     return handleApiError(error);
   }

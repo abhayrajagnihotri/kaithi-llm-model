@@ -12,9 +12,15 @@ from sqlalchemy.orm import Session
 from backend.models.cloud_provider import CloudProvider, CloudProviderStatus
 from backend.models.gpu_catalog import GpuCatalog
 from backend.models.gpu_instance import GpuInstanceRecord, GpuInstanceStatus
+from backend.services.cloud_provider_credentials import (
+    decrypt_credentials_blob,
+    merge_provider_payload,
+    parse_configuration_blob,
+    provider_record_is_configured,
+    validate_provider_payload,
+)
 from backend.services.credential_encryption import encrypt_secret
 from backend.services.gpu.catalog_seed import DEFAULT_GPU_CATALOG
-from backend.services.gpu.factory import create_provider, is_provider_configured
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +66,10 @@ class CloudProviderService:
         records = list(db.scalars(select(CloudProvider).order_by(CloudProvider.provider_name)))
         result = []
         for record in records:
-            configured = bool(record.encrypted_credentials) or is_provider_configured(
-                record.provider_name
+            configured = provider_record_is_configured(
+                record.provider_name,
+                encrypted_credentials=record.encrypted_credentials,
+                configuration_raw=record.configuration,
             )
             result.append(self._provider_to_dict(record, configured=configured))
         return result
@@ -81,9 +89,25 @@ class CloudProviderService:
         if record is None:
             raise ValueError(f"Unknown provider: {provider_name}")
 
-        record.encrypted_credentials = encrypt_secret(json.dumps(credentials))
-        if configuration is not None:
-            record.configuration = json.dumps(configuration)
+        existing_credentials = decrypt_credentials_blob(record.encrypted_credentials)
+        existing_configuration = parse_configuration_blob(record.configuration)
+
+        merged_credentials, merged_configuration = merge_provider_payload(
+            provider_name=provider_name,
+            existing_credentials=existing_credentials,
+            existing_configuration=existing_configuration,
+            incoming_credentials=credentials,
+            incoming_configuration=configuration,
+        )
+
+        validate_provider_payload(
+            provider_name.lower(),
+            merged_credentials,
+            merged_configuration,
+        )
+
+        record.encrypted_credentials = encrypt_secret(json.dumps(merged_credentials))
+        record.configuration = json.dumps(merged_configuration)
         record.status = CloudProviderStatus.ACTIVE
         db.commit()
         db.refresh(record)

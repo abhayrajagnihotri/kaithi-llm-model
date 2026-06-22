@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Cloud, Cpu, RefreshCw, Server, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
+import { CloudProviderCredentialsForm } from "@/components/admin/CloudProviderCredentialsForm";
 import { AdminShell } from "@/components/layout/AdminShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/Button";
@@ -14,7 +15,6 @@ import {
   fetchCloudProviders,
   fetchGpuCatalog,
   fetchGpuInstances,
-  saveCloudProviderCredentials,
 } from "@/lib/api/cloud-gpu-client";
 import {
   fetchGpuStatus,
@@ -41,9 +41,6 @@ export default function AdminGpuPage() {
   const [cloudProviders, setCloudProviders] = useState<CloudProvider[]>([]);
   const [gpuCatalog, setGpuCatalog] = useState<CloudGpuCatalogEntry[]>([]);
   const [activeInstances, setActiveInstances] = useState<GpuInstance[]>([]);
-  const [credentialProvider, setCredentialProvider] = useState("aws");
-  const [apiKey, setApiKey] = useState("");
-  const [savingCreds, setSavingCreds] = useState(false);
 
   const [name, setName] = useState("Primary GPU");
   const [provider, setProvider] = useState("local");
@@ -100,7 +97,7 @@ export default function AdminGpuPage() {
         gpuType: gpuType.trim() || undefined,
         isDefault: true,
       });
-      toast.success("GPU configuration saved.");
+      toast.success("Local GPU configuration saved.");
       await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Save failed.");
@@ -127,36 +124,6 @@ export default function AdminGpuPage() {
     }
   };
 
-  const handleSaveCredentials = async () => {
-    if (!apiKey.trim()) {
-      toast.error("API key / token is required.");
-      return;
-    }
-    setSavingCreds(true);
-    try {
-      let credentials: Record<string, string>;
-      if (credentialProvider === "aws") {
-        const [accessKey, secretKey = ""] = apiKey.split(":");
-        credentials = { access_key: accessKey, secret_key: secretKey };
-      } else if (credentialProvider === "runpod") {
-        credentials = { api_key: apiKey };
-      } else {
-        credentials = { api_token: apiKey };
-      }
-      await saveCloudProviderCredentials({
-        providerName: credentialProvider,
-        credentials,
-      });
-      toast.success(`${credentialProvider} credentials saved (encrypted).`);
-      setApiKey("");
-      await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Save failed.");
-    } finally {
-      setSavingCreds(false);
-    }
-  };
-
   const handleRestart = async () => {
     setRestarting(true);
     try {
@@ -169,6 +136,11 @@ export default function AdminGpuPage() {
     }
   };
 
+  const handleCredentialsSaved = async () => {
+    toast.success("Cloud provider credentials saved (encrypted).");
+    await load();
+  };
+
   if (loading) {
     return <LoadingSpinner fullScreen label="Loading GPU configuration..." />;
   }
@@ -176,7 +148,7 @@ export default function AdminGpuPage() {
   return (
     <AdminShell
       title="GPU Management"
-      description="Configure GPU servers, validate connections, and control the model server — no SSH required."
+      description="Configure cloud GPU providers and manage training infrastructure — no .env editing required."
     >
       <div className="space-y-8">
         <Card>
@@ -187,45 +159,23 @@ export default function AdminGpuPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-3">
-              {cloudProviders.map((provider) => (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {cloudProviders.map((item) => (
                 <div
-                  key={provider.id}
+                  key={item.id}
                   className="rounded-lg border border-slate-200 p-4 dark:border-slate-700"
                 >
-                  <p className="font-medium uppercase">{provider.providerName}</p>
-                  <Badge variant={provider.configured ? "approved" : "secondary"} className="mt-2">
-                    {provider.configured ? "Configured" : "Not configured"}
+                  <p className="font-medium uppercase">{item.providerName}</p>
+                  <Badge variant={item.configured ? "approved" : "secondary"} className="mt-2">
+                    {item.configured ? "Configured" : "Not configured"}
                   </Badge>
                 </div>
               ))}
             </div>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <label className="block text-sm font-medium">Provider</label>
-                <select
-                  value={credentialProvider}
-                  onChange={(e) => setCredentialProvider(e.target.value)}
-                  className="block w-full rounded-lg border border-slate-300 bg-white/80 px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-800/80"
-                >
-                  <option value="aws">AWS</option>
-                  <option value="runpod">RunPod</option>
-                  <option value="digitalocean">DigitalOcean</option>
-                </select>
-              </div>
-              <Input
-                label="API Key / Token (encrypted at rest)"
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="AWS: access_key:secret_key"
-              />
-              <div className="flex items-end">
-                <Button loading={savingCreds} onClick={() => void handleSaveCredentials()}>
-                  Save Credentials
-                </Button>
-              </div>
-            </div>
+            <CloudProviderCredentialsForm
+              cloudProviders={cloudProviders}
+              onSaved={handleCredentialsSaved}
+            />
           </CardContent>
         </Card>
 
@@ -335,6 +285,10 @@ export default function AdminGpuPage() {
             ) : (
               <p className="text-sm text-slate-500">No GPU status available.</p>
             )}
+            <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+              Validate Connection checks the local GPU server below (SSH). Cloud providers use the
+              credentials saved above when training jobs launch GPU instances.
+            </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button loading={validating} onClick={() => void handleValidate()}>
                 <ShieldCheck className="h-4 w-4" />
@@ -352,62 +306,69 @@ export default function AdminGpuPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Server className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
-              GPU Server Configuration
+              Local GPU Server (optional)
             </CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2">
-            <Input
-              id="gpu-name"
-              label="Name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <Input
-              id="gpu-provider"
-              label="Provider"
-              value={provider}
-              onChange={(e) => setProvider(e.target.value)}
-              placeholder="local | digitalocean | aws"
-            />
-            <Input
-              id="gpu-host"
-              label="Host / IP"
-              value={host}
-              onChange={(e) => setHost(e.target.value)}
-            />
-            <Input
-              id="gpu-port"
-              label="SSH Port"
-              value={port}
-              onChange={(e) => setPort(e.target.value)}
-            />
-            <Input
-              id="gpu-user"
-              label="SSH Username"
-              value={sshUsername}
-              onChange={(e) => setSshUsername(e.target.value)}
-            />
-            <Input
-              id="gpu-pass"
-              label="SSH Password (encrypted at rest)"
-              type="password"
-              value={sshPassword}
-              onChange={(e) => setSshPassword(e.target.value)}
-              placeholder="Leave blank to keep existing"
-            />
-            <div className="sm:col-span-2">
+          <CardContent className="space-y-4">
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Use this only when training runs on a GPU you already host (same machine, VPS, or
+              bare-metal server via SSH). For AWS, DigitalOcean, or RunPod, configure credentials
+              in the Cloud GPU Providers section above — this form is not required.
+            </p>
+            <div className="grid gap-4 sm:grid-cols-2">
               <Input
-                id="gpu-type"
-                label="GPU Type"
-                value={gpuType}
-                onChange={(e) => setGpuType(e.target.value)}
-                placeholder="e.g. NVIDIA A100 80GB"
+                id="gpu-name"
+                label="Name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
               />
-            </div>
-            <div className="sm:col-span-2">
-              <Button loading={saving} onClick={() => void handleSave()}>
-                Save Configuration
-              </Button>
+              <Input
+                id="gpu-provider"
+                label="Provider"
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+                placeholder="local"
+              />
+              <Input
+                id="gpu-host"
+                label="Host / IP"
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+              />
+              <Input
+                id="gpu-port"
+                label="SSH Port"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+              />
+              <Input
+                id="gpu-user"
+                label="SSH Username"
+                value={sshUsername}
+                onChange={(e) => setSshUsername(e.target.value)}
+              />
+              <Input
+                id="gpu-pass"
+                label="SSH Password (encrypted at rest)"
+                type="password"
+                value={sshPassword}
+                onChange={(e) => setSshPassword(e.target.value)}
+                placeholder="Leave blank to keep existing"
+              />
+              <div className="sm:col-span-2">
+                <Input
+                  id="gpu-type"
+                  label="GPU Type"
+                  value={gpuType}
+                  onChange={(e) => setGpuType(e.target.value)}
+                  placeholder="e.g. NVIDIA A100 80GB"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Button loading={saving} onClick={() => void handleSave()}>
+                  Save Local GPU Configuration
+                </Button>
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -415,7 +376,7 @@ export default function AdminGpuPage() {
         {configs.length > 0 ? (
           <Card>
             <CardHeader>
-              <CardTitle>Saved Configurations ({configs.length})</CardTitle>
+              <CardTitle>Saved Local Configurations ({configs.length})</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="overflow-x-auto">
