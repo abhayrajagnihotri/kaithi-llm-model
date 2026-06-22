@@ -11,6 +11,7 @@ python-jose[cryptography]>=3.3.0
 celery>=5.4.0
 redis>=5.0.4
 boto3>=1.34.0
+httpx>=0.27.0
 huggingface-hub>=0.23.0
 paramiko>=3.4.0
 python-dotenv>=1.0.1
