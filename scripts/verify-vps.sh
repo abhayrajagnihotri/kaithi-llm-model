@@ -24,11 +24,12 @@ ERRORS=0
 
 container_running() {
   local service=$1
-  if $DC ps --status running 2>/dev/null | grep -qE "_${service}_"; then
-    return 0
+  local id
+  id="$($DC ps -q "$service" 2>/dev/null | head -1 || true)"
+  if [ -z "$id" ]; then
+    return 1
   fi
-  # docker-compose v1 has no --status flag
-  $DC ps 2>/dev/null | grep -qE "_${service}_.*Up"
+  [ "$(docker inspect -f '{{.State.Status}}' "$id" 2>/dev/null || echo exited)" = "running" ]
 }
 
 echo "=== Kaithi VPS verification ==="
@@ -115,8 +116,10 @@ echo ""
 echo "--- Frontend database ---"
 FE_DB="$($DC exec -T frontend printenv DATABASE_URL 2>/dev/null | tr -d '\r' || true)"
 if [ -n "$FE_DB" ]; then
-  if echo "$FE_DB" | grep -qE '@postgres:5432'; then
-    pass "Frontend DATABASE_URL points to postgres service"
+  if echo "$FE_DB" | grep -qE 'postgres:postgres@postgres:5432'; then
+    pass "Frontend DATABASE_URL uses Docker network credentials"
+  elif echo "$FE_DB" | grep -qE '@postgres:5432'; then
+    fail "Frontend DATABASE_URL password mismatch — run ./scripts/ensure-postgres-credentials.sh"
   elif echo "$FE_DB" | grep -qE '@localhost:5432|@127\.0\.0\.1:5432'; then
     fail "Frontend DATABASE_URL uses localhost — signup will fail (use postgres:5432)"
   else
@@ -176,7 +179,11 @@ if [ -n "$HEALTH_JSON" ]; then
     warn "Storage status unknown — inspect /health JSON"
   fi
 else
-  fail "API not responding on :8000 — check: $DC logs api"
+  fail "API not responding on :8000 — check: $DC logs api --tail=80"
+  if container_running frontend && ! container_running api; then
+    warn "Login/signup can still work (Next.js on :3000) while FastAPI on :8000 is down"
+    warn "Dataset upload, OCR, training, and HTTPS /health need the API container"
+  fi
 fi
 
 # 7. Public URLs and Caddy
@@ -205,9 +212,9 @@ echo "  Docs:    ${PUBLIC_URL}/docs"
 
 if [ -n "$PUBLIC_URL" ] && [[ "$PUBLIC_URL" == https://* ]]; then
   if curl -sfk --max-time 5 "${PUBLIC_URL}/health" >/dev/null 2>&1; then
-    pass "HTTPS /health reachable via domain"
+    pass "HTTPS /health reachable via domain (FastAPI via Caddy)"
   else
-    warn "HTTPS /health not reachable yet (DNS, Caddy, or firewall)"
+    warn "HTTPS /health not reachable — needs API on :8000 + Caddy (login uses /api/* on :3000 instead)"
   fi
 fi
 

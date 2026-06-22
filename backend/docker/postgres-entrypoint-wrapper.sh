@@ -1,12 +1,12 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Ensures POSTGRES_PASSWORD matches docker-compose on every container start.
 # Fixes recurring login/signup 500s when the volume password drifts from postgres:postgres.
-set -euo pipefail
+set -eu
 
 sync_postgres_password() {
-  local user="${POSTGRES_USER:-postgres}"
-  local db="${POSTGRES_DB:-postgres}"
-  local password="${POSTGRES_PASSWORD:-postgres}"
+  user="${POSTGRES_USER:-postgres}"
+  db="${POSTGRES_DB:-postgres}"
+  password="${POSTGRES_PASSWORD:-postgres}"
 
   psql -v ON_ERROR_STOP=1 --username "$user" --dbname "$db" \
     -c "ALTER USER \"${user}\" WITH PASSWORD '${password}';"
@@ -17,10 +17,12 @@ if [ "${1:-}" = "postgres" ]; then
   /usr/local/bin/docker-entrypoint.sh "$@" &
   entry_pid=$!
 
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 90); do
     if pg_isready -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-postgres}" >/dev/null 2>&1; then
-      sync_postgres_password
-      break
+      if sync_postgres_password; then
+        break
+      fi
+      echo "→ Password sync retry..."
     fi
     sleep 1
   done

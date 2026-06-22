@@ -65,6 +65,10 @@ export async function POST(request: NextRequest) {
       console.error("[auth/signup] Missing DATABASE_URL:", error.message);
       return apiError("Server configuration error. Contact support.", 503);
     }
+    if (error instanceof Error && error.message.includes("AUTH_SECRET")) {
+      console.error("[auth/signup] Missing AUTH_SECRET:", error.message);
+      return apiError("Server configuration error. Contact support.", 503);
+    }
     return handleApiError(error);
   }
 }

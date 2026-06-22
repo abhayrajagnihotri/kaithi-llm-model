@@ -81,19 +81,22 @@ if [ -d .git ]; then
   echo "  Git commit: $(git log -1 --oneline 2>/dev/null || echo 'unknown')"
 fi
 
-echo "→ Starting postgres and redis..."
-$DC up -d postgres redis
+echo "→ Ensuring PostgreSQL credentials (fixes recurring login 500s)..."
+bash "$ROOT/scripts/ensure-postgres-credentials.sh"
+
+echo "→ Starting redis..."
+$DC up -d redis
 
 echo "→ Waiting for PostgreSQL..."
 wait_for_postgres || true
 
-echo "→ Syncing PostgreSQL password for Docker services..."
-$DC exec -T postgres psql -U postgres -d kaithi_ai -c \
-  "ALTER USER postgres WITH PASSWORD 'postgres';" >/dev/null 2>&1 || \
-  echo "  (password sync skipped — postgres not ready)"
+echo "→ Running database bootstrap (db-init)..."
+if ! $DC run --rm --no-deps db-init; then
+  echo "  WARNING: db-init failed — API may not start. Check: $DC logs db-init"
+fi
 
-echo "→ Recreating backend containers (api, worker, beat)..."
-$DC up -d --force-recreate --no-deps api worker beat
+echo "→ Starting API, worker, beat..."
+$DC up -d --force-recreate api worker beat
 
 echo "→ Waiting for API container..."
 wait_for_container api 45 || true
@@ -120,6 +123,9 @@ if users_table_exists; then
 else
   echo "  WARNING: users table still missing after Prisma migrate"
 fi
+
+echo "→ Re-syncing PostgreSQL password before frontend boot..."
+bash "$ROOT/scripts/ensure-postgres-credentials.sh"
 
 echo "→ Recreating frontend container..."
 $DC up -d --force-recreate --no-deps frontend
