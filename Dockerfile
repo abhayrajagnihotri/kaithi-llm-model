@@ -6,8 +6,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Platform deps first (cached layer), then CPU-only PyTorch, then ML libs.
+# Avoids ~8GB CUDA wheels in the API/worker image.
+COPY requirements-api.txt requirements-ml.txt ./
+RUN pip install --no-cache-dir -r requirements-api.txt && \
+    pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir -r requirements-ml.txt
 
 COPY . .
 

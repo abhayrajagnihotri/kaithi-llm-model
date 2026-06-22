@@ -1,4 +1,4 @@
-# GPU fine-tuning extras — install on CUDA-capable training machines only.
-# Usage: pip install -r requirements-gpu.txt
--r requirements.txt
+# GPU training worker — CUDA PyTorch + QLoRA
+-r requirements-api.txt
+-r requirements-ml.txt
 bitsandbytes>=0.43.0

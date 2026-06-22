@@ -1,0 +1,18 @@
+# Platform API / worker / beat — no heavy ML stack (see requirements-ml.txt)
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9
+pydantic>=2.7.0
+pydantic-settings>=2.3.0
+SQLAlchemy>=2.0.30
+psycopg[binary]>=3.1.19
+alembic>=1.13.1
+python-jose[cryptography]>=3.3.0
+celery>=5.4.0
+redis>=5.0.4
+boto3>=1.34.0
+huggingface-hub>=0.23.0
+paramiko>=3.4.0
+python-dotenv>=1.0.1
+prometheus-client>=0.20.0
+PyYAML>=6.0.1

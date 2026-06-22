@@ -1,6 +1,5 @@
 # GPU training worker — CUDA runtime + PyTorch + bitsandbytes for QLoRA.
 # Requires NVIDIA Container Toolkit on the host.
-# Build: docker build -f backend/docker/Dockerfile.gpu -t kaithi-gpu-worker .
 FROM nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -13,8 +12,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf /usr/bin/python3.11 /usr/bin/python \
     && ln -sf /usr/bin/pip3 /usr/bin/pip
 
-COPY requirements-gpu.txt requirements.txt ./
-RUN pip install --no-cache-dir -r requirements-gpu.txt
+COPY requirements-api.txt requirements-ml.txt requirements-gpu.txt ./
+RUN pip install --no-cache-dir -r requirements-api.txt && \
+    pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu121 && \
+    pip install --no-cache-dir -r requirements-ml.txt && \
+    pip install --no-cache-dir bitsandbytes>=0.43.0
 
 COPY . .
 

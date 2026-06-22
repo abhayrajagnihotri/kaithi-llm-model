@@ -100,8 +100,9 @@ wait_for_container api 45 || true
 
 echo "→ Running database migrations..."
 echo "  Alembic (backend schema)..."
+"$ROOT/scripts/migrate-vps.sh" 2>/dev/null || \
 $DC exec -T api alembic -c /app/alembic.ini upgrade head 2>/dev/null || \
-  echo "  (Alembic skipped — retry: $DC exec api alembic -c /app/alembic.ini upgrade head)"
+  echo "  (Alembic skipped — retry: ./scripts/migrate-vps.sh)"
 
 echo "  Prisma (users table)..."
 $DC build migrate

@@ -65,6 +65,7 @@ services:
       - storage_data:/app/data/storage
       - training_data:/app/data/training
       - model_data:/app/data/models
+      - ../backend/alembic/versions:/app/backend/alembic/versions:ro
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:

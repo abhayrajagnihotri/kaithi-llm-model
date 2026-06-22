@@ -118,6 +118,7 @@ services:
       - ./data/storage:/app/data/storage
       - ./data/training:/app/data/training
       - ./data/models:/app/data/models
+      - ./backend/alembic/versions:/app/backend/alembic/versions:ro
 
   model-server:
     build:

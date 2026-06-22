@@ -5,8 +5,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential libpq-dev curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-api.txt requirements-ml.txt ./
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir -r requirements-api.txt && \
+    pip install --no-cache-dir torch --index-url ${TORCH_INDEX} && \
+    pip install --no-cache-dir -r requirements-ml.txt
 
 COPY . .
 ENV PYTHONPATH=/app
