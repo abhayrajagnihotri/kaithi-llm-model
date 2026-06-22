@@ -19,6 +19,14 @@ fi
 
 PG_USER="${POSTGRES_USER:-postgres}"
 PG_PASSWORD="${POSTGRES_PASSWORD:-postgres}"
+if [ -f .env ]; then
+  # shellcheck disable=SC1091
+  set -a
+  . ./.env
+  set +a
+  PG_USER="${POSTGRES_USER:-postgres}"
+  PG_PASSWORD="${POSTGRES_PASSWORD:-postgres}"
+fi
 PG_DB="${POSTGRES_DB:-kaithi_ai}"
 DOCKER_DB_URL="postgresql://${PG_USER}:${PG_PASSWORD}@postgres:5432/${PG_DB}?schema=public"
 

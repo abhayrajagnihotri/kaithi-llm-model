@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
-# Strip Cursor co-author trailer so cursoragent does not appear on GitHub.
-# Enable once: git config core.hooksPath .githooks
-if grep -q 'Co-authored-by: Cursor <cursoragent@cursor.com>' "$1"; then
-  sed -i '' '/Co-authored-by: Cursor <cursoragent@cursor.com>/d' "$1" 2>/dev/null || \
-  sed -i '/Co-authored-by: Cursor <cursoragent@cursor.com>/d' "$1"
+# Remove Cursor co-author trailers so cursoragent does not appear on GitHub.
+msg_file="$1"
+if [ ! -f "$msg_file" ]; then
+  exit 0
 fi
+
+# Strip Cursor / cursoragent co-author lines (any casing).
+sed -i '' \
+  -e '/^[Cc]o-[Aa]uthored-by:.*[Cc]ursor/d' \
+  -e '/^[Cc]o-[Aa]uthored-by:.*cursoragent/d' \
+  "$msg_file" 2>/dev/null || \
+sed -i \
+  -e '/^[Cc]o-[Aa]uthored-by:.*[Cc]ursor/d' \
+  -e '/^[Cc]o-[Aa]uthored-by:.*cursoragent/d' \
+  "$msg_file"
+
 exit 0

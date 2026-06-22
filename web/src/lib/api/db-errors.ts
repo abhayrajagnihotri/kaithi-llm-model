@@ -6,11 +6,21 @@ function collectErrorMessages(error: unknown): string {
   const parts: string[] = [];
   let current: unknown = error;
 
-  for (let depth = 0; depth < 6 && current; depth += 1) {
+  for (let depth = 0; depth < 8 && current; depth += 1) {
     if (current instanceof Error) {
       parts.push(current.message);
+      const withCode = current as Error & { code?: string };
+      if (withCode.code) {
+        parts.push(withCode.code);
+      }
       current = (current as Error & { cause?: unknown }).cause;
       continue;
+    }
+    if (typeof current === "object" && current !== null) {
+      const record = current as { message?: string; code?: string };
+      if (record.message) parts.push(record.message);
+      if (record.code) parts.push(record.code);
+      break;
     }
     if (typeof current === "string") {
       parts.push(current);

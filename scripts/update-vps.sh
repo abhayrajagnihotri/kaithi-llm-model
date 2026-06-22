@@ -15,7 +15,11 @@ echo "════════════════════════�
 
 echo "→ Pulling latest from GitHub..."
 git fetch origin
-git pull origin main
+# VPS should always match origin/main — local edits block deploy and cause login 500s.
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  echo "  Discarding local VPS changes (use git stash if you need them)..."
+fi
+git reset --hard origin/main
 if [ -d .git ]; then
   echo "  Deploying commit: $(git log -1 --oneline)"
 fi

@@ -1,7 +1,7 @@
 # Non-secret defaults. Sensitive values (AUTH_SECRET, DO_SPACES_KEY, DO_SPACES_SECRET)
 # are loaded only via env_file: .env to avoid docker-compose mangling special characters (+, /).
 x-common-env: &common-env
-  DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
   REDIS_URL: redis://redis:6379/0
   STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
   STORAGE_PROVIDER: ${STORAGE_PROVIDER:-s3}
@@ -38,7 +38,7 @@ services:
     command: ["postgres"]
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: kaithi_ai
     ports:
       - "5432:5432"
@@ -123,7 +123,7 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
     depends_on:
       postgres:
         condition: service_healthy
@@ -241,7 +241,7 @@ services:
       AI_API_URL: http://api:8000
       <<: *common-env
       # Must come after common-env merge — .env often has localhost, which breaks signup in Docker.
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/kaithi_ai?schema=public
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
     depends_on:
       postgres:
         condition: service_healthy
