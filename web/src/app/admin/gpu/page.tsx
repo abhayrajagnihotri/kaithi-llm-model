@@ -9,7 +9,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/Input";
-import { Label } from "@/components/ui/label";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import {
   fetchGpuStatus,
@@ -186,49 +185,49 @@ export default function AdminGpuPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="gpu-name">Name</Label>
-              <Input id="gpu-name" value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div>
-              <Label htmlFor="gpu-provider">Provider</Label>
-              <Input
-                id="gpu-provider"
-                value={provider}
-                onChange={(e) => setProvider(e.target.value)}
-                placeholder="local | digitalocean | aws"
-              />
-            </div>
-            <div>
-              <Label htmlFor="gpu-host">Host / IP</Label>
-              <Input id="gpu-host" value={host} onChange={(e) => setHost(e.target.value)} />
-            </div>
-            <div>
-              <Label htmlFor="gpu-port">SSH Port</Label>
-              <Input id="gpu-port" value={port} onChange={(e) => setPort(e.target.value)} />
-            </div>
-            <div>
-              <Label htmlFor="gpu-user">SSH Username</Label>
-              <Input
-                id="gpu-user"
-                value={sshUsername}
-                onChange={(e) => setSshUsername(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label htmlFor="gpu-pass">SSH Password (encrypted at rest)</Label>
-              <Input
-                id="gpu-pass"
-                type="password"
-                value={sshPassword}
-                onChange={(e) => setSshPassword(e.target.value)}
-                placeholder="Leave blank to keep existing"
-              />
-            </div>
+            <Input
+              id="gpu-name"
+              label="Name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <Input
+              id="gpu-provider"
+              label="Provider"
+              value={provider}
+              onChange={(e) => setProvider(e.target.value)}
+              placeholder="local | digitalocean | aws"
+            />
+            <Input
+              id="gpu-host"
+              label="Host / IP"
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+            />
+            <Input
+              id="gpu-port"
+              label="SSH Port"
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+            />
+            <Input
+              id="gpu-user"
+              label="SSH Username"
+              value={sshUsername}
+              onChange={(e) => setSshUsername(e.target.value)}
+            />
+            <Input
+              id="gpu-pass"
+              label="SSH Password (encrypted at rest)"
+              type="password"
+              value={sshPassword}
+              onChange={(e) => setSshPassword(e.target.value)}
+              placeholder="Leave blank to keep existing"
+            />
             <div className="sm:col-span-2">
-              <Label htmlFor="gpu-type">GPU Type</Label>
               <Input
                 id="gpu-type"
+                label="GPU Type"
                 value={gpuType}
                 onChange={(e) => setGpuType(e.target.value)}
                 placeholder="e.g. NVIDIA A100 80GB"
