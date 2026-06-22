@@ -1,13 +1,18 @@
 export type TrainingJobStatus =
   | "CREATED"
+  | "PROVISIONING_GPU"
+  | "CONFIGURING_ENVIRONMENT"
   | "DATASET_PREPARATION"
   | "LOADING_MODEL"
+  | "STARTING_TRAINING"
   | "TRAINING_RUNNING"
+  | "UPLOADING_MODEL"
   | "PAUSED"
   | "EVALUATION"
   | "COMPLETED"
   | "FAILED"
-  | "CANCELLED";
+  | "CANCELLED"
+  | "CLEANING_RESOURCE";
 
 export interface TrainingConfig {
   epochs?: number;
@@ -40,6 +45,12 @@ export interface TrainingJob {
   currentEpoch: number | null;
   currentLoss: number | null;
   gpuConfigId: string | null;
+  cloudProviderId: string | null;
+  gpuCatalogId: string | null;
+  provider: string | null;
+  gpuType: string | null;
+  estimatedCostUsd: number | null;
+  totalEpochs: number | null;
   estimatedCompletionAt: string | null;
   createdAt: string | null;
   startedAt: string | null;
@@ -56,4 +67,6 @@ export interface StartTrainingPayload {
   modelName: string;
   datasetVersion: string;
   trainingConfig?: TrainingConfig;
+  cloudProviderId?: string;
+  gpuCatalogId?: string;
 }

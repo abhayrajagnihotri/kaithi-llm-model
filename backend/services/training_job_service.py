@@ -43,6 +43,8 @@ class TrainingJobService:
         training_config: dict[str, Any] | None = None,
         created_by: str | None = None,
         dispatch: bool = True,
+        cloud_provider_id: str | None = None,
+        gpu_catalog_id: str | None = None,
     ) -> TrainingJob:
         """Admin manual trigger — create job and optionally dispatch to GPU worker."""
         version = self._resolve_version(db, dataset_version_id, dataset_version)
@@ -67,6 +69,8 @@ class TrainingJobService:
             model_name=model_name,
             fine_tune=fine_tune,
             created_by=created_by,
+            cloud_provider_id=cloud_provider_id,
+            gpu_catalog_id=gpu_catalog_id,
         )
 
         if dispatch:
@@ -237,7 +241,11 @@ class TrainingJobService:
         fine_tune: FineTuneConfig,
         created_by: str | None = None,
         training_type: str = "fine_tune",
+        cloud_provider_id: str | None = None,
+        gpu_catalog_id: str | None = None,
     ) -> TrainingJob:
+        from backend.services.cloud_provider_service import CloudProviderService
+
         source_ids: list[str] = []
         if version.source_upload_ids_json:
             try:
@@ -248,6 +256,22 @@ class TrainingJobService:
         settings = get_settings()
         sequence = (db.scalar(select(func.count()).select_from(TrainingJob)) or 0) + 1
         public_job_id = f"training_job_{sequence:03d}"
+
+        provider_name = None
+        gpu_type = None
+        estimated_cost = None
+        total_epochs = fine_tune.epochs
+
+        if cloud_provider_id and gpu_catalog_id:
+            cloud_svc = CloudProviderService()
+            provider_record = cloud_svc.get_provider_record(db, cloud_provider_id)
+            catalog = cloud_svc.get_catalog_entry(db, gpu_catalog_id)
+            if provider_record and catalog:
+                provider_name = provider_record.provider_name
+                gpu_type = catalog.gpu_name
+                estimated_cost = cloud_svc.estimate_training_cost(
+                    catalog, epochs=fine_tune.epochs
+                )
 
         job = TrainingJob(
             job_id=public_job_id,
@@ -263,10 +287,17 @@ class TrainingJobService:
             current_step=0,
             training_config_json=fine_tune.to_json(),
             dataset_ids_json=json.dumps(source_ids),
+            cloud_provider_id=cloud_provider_id,
+            gpu_catalog_id=gpu_catalog_id,
+            provider=provider_name or settings.gpu_provider,
+            gpu_type=gpu_type,
+            estimated_cost_usd=estimated_cost,
+            total_epochs=total_epochs,
         )
         self._append_log(
             job,
             f"Job queued (model={model_name}, dataset={version.version}, "
+            f"provider={provider_name or settings.gpu_provider}, gpu={gpu_type or 'default'}, "
             f"epochs={fine_tune.epochs}, lora_rank={fine_tune.lora_rank}).",
         )
         db.add(job)

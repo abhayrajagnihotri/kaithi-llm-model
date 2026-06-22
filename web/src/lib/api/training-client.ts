@@ -24,6 +24,12 @@ function mapJob(raw: Record<string, unknown>): TrainingJob {
     currentEpoch: raw.current_epoch == null ? null : Number(raw.current_epoch),
     currentLoss: raw.current_loss == null ? null : Number(raw.current_loss),
     gpuConfigId: (raw.gpu_config_id as string | null) ?? null,
+    cloudProviderId: (raw.cloud_provider_id as string | null) ?? null,
+    gpuCatalogId: (raw.gpu_catalog_id as string | null) ?? null,
+    provider: (raw.provider as string | null) ?? null,
+    gpuType: (raw.gpu_type as string | null) ?? null,
+    estimatedCostUsd: raw.estimated_cost_usd == null ? null : Number(raw.estimated_cost_usd),
+    totalEpochs: raw.total_epochs == null ? null : Number(raw.total_epochs),
     estimatedCompletionAt: (raw.estimated_completion_at as string | null) ?? null,
     createdAt: (raw.created_at as string | null) ?? null,
     startedAt: (raw.started_at as string | null) ?? null,
@@ -84,6 +90,8 @@ export async function startModelTraining(
       model_name: payload.modelName,
       dataset_version: payload.datasetVersion,
       training_config: trainingConfig,
+      cloud_provider_id: payload.cloudProviderId,
+      gpu_catalog_id: payload.gpuCatalogId,
     }),
   });
   const data = await parse<{ job: Record<string, unknown> }>(response);

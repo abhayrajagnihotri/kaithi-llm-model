@@ -1,0 +1,21 @@
+# Kaithi training worker — runs on cloud GPU instances
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git curl build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-api.txt requirements-ml.txt requirements-gpu.txt ./
+RUN pip install --no-cache-dir -r requirements-api.txt -r requirements-ml.txt -r requirements-gpu.txt
+
+COPY backend/ ./backend/
+COPY src/ ./src/
+
+ENV PYTHONPATH=/app
+ENV TRAINING_SIMULATION=false
+
+EXPOSE 8080
+
+CMD ["python", "-m", "backend.training_worker.app"]

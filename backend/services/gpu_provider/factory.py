@@ -16,6 +16,8 @@ _PROVIDERS: dict[str, type[GpuProvider]] = {
     "aws": AwsGpuProvider,
 }
 
+# RunPod is available via services.gpu factory for multi-cloud orchestration.
+
 
 @lru_cache
 def get_gpu_provider() -> GpuProvider:
@@ -45,6 +47,8 @@ def is_gpu_provider_configured(provider_name: str, settings=None) -> bool:
         return bool(settings.do_token.strip())
     if name == "aws":
         return bool(settings.aws_access_key_id.strip() and settings.aws_secret_access_key.strip())
+    if name == "runpod":
+        return bool(getattr(settings, "runpod_api_key", "").strip())
     return False
 
 

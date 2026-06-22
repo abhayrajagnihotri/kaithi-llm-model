@@ -8,8 +8,11 @@ from sqlalchemy import engine_from_config, pool
 from backend.config.settings import get_settings
 from backend.models.database import Base
 from backend.models import (  # noqa: F401
+    cloud_provider,
     dataset,
     dataset_version,
+    gpu_catalog,
+    gpu_instance,
     model_registry,
     training_job,
 )

@@ -14,27 +14,38 @@ from backend.models.database import Base
 
 
 class TrainingJobStatus(str, enum.Enum):
-    # Lifecycle: CREATED(queued) -> DATASET_PREPARATION -> LOADING_MODEL
-    #            -> TRAINING_RUNNING -> EVALUATION -> COMPLETED.
-    # Terminal: FAILED / CANCELLED.
+    # Lifecycle: CREATED(queued) -> PROVISIONING_GPU -> CONFIGURING_ENVIRONMENT
+    #            -> DATASET_PREPARATION -> LOADING_MODEL -> STARTING_TRAINING
+    #            -> TRAINING_RUNNING -> UPLOADING_MODEL -> COMPLETED.
+    # Terminal: FAILED / CANCELLED / CLEANING_RESOURCE.
     CREATED = "CREATED"
+    PROVISIONING_GPU = "PROVISIONING_GPU"
+    CONFIGURING_ENVIRONMENT = "CONFIGURING_ENVIRONMENT"
     DATASET_PREPARATION = "DATASET_PREPARATION"
     LOADING_MODEL = "LOADING_MODEL"
+    STARTING_TRAINING = "STARTING_TRAINING"
     TRAINING_RUNNING = "TRAINING_RUNNING"
+    UPLOADING_MODEL = "UPLOADING_MODEL"
     PAUSED = "PAUSED"
     EVALUATION = "EVALUATION"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
+    CLEANING_RESOURCE = "CLEANING_RESOURCE"
 
 
 ACTIVE_TRAINING_STATUSES = {
     TrainingJobStatus.CREATED,
+    TrainingJobStatus.PROVISIONING_GPU,
+    TrainingJobStatus.CONFIGURING_ENVIRONMENT,
     TrainingJobStatus.DATASET_PREPARATION,
     TrainingJobStatus.LOADING_MODEL,
+    TrainingJobStatus.STARTING_TRAINING,
     TrainingJobStatus.TRAINING_RUNNING,
+    TrainingJobStatus.UPLOADING_MODEL,
     TrainingJobStatus.PAUSED,
     TrainingJobStatus.EVALUATION,
+    TrainingJobStatus.CLEANING_RESOURCE,
 }
 
 TERMINAL_TRAINING_STATUSES = {
@@ -94,3 +105,11 @@ class TrainingJob(Base):
         DateTime(timezone=True), nullable=True
     )
     paused_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Multi-cloud orchestration
+    cloud_provider_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    gpu_catalog_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    gpu_instance_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    gpu_type: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    estimated_cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    total_epochs: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

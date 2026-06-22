@@ -109,6 +109,10 @@ class GpuTrainingPipelineService:
             self._append_log(job, train_result.logs)
             db.commit()
 
+            self._set_status(job, TrainingJobStatus.UPLOADING_MODEL, 85.0)
+            self._append_log(job, "Uploading model artifacts to storage.")
+            db.commit()
+
             storage_path = self._upload_checkpoint(
                 checkpoint_dir=Path(train_result.output_path),
                 model_name=model_name,

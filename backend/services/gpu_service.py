@@ -172,9 +172,11 @@ class GpuService:
         training_config: dict[str, Any] | None = None,
         created_by: str | None = None,
         gpu_config_id: str | None = None,
+        cloud_provider_id: str | None = None,
+        gpu_catalog_id: str | None = None,
     ) -> TrainingJob:
         config = self._resolve_config(db, gpu_config_id) if gpu_config_id else self.get_active_config(db)
-        if config:
+        if config and not cloud_provider_id:
             status = self.connect_gpu(db, config.id)
             if not status.available and not status.simulation_mode:
                 raise GpuServiceError(f"GPU unavailable: {status.message}")
@@ -189,6 +191,8 @@ class GpuService:
                 training_config=training_config,
                 created_by=created_by,
                 dispatch=True,
+                cloud_provider_id=cloud_provider_id,
+                gpu_catalog_id=gpu_catalog_id,
             )
         except TrainingJobError as exc:
             raise GpuServiceError(str(exc)) from exc

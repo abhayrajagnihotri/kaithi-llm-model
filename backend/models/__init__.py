@@ -1,6 +1,9 @@
 from backend.models.admin_audit_log import AdminAuditLog
 from backend.models.base_model import BaseModelRecord, BaseModelStatus
+from backend.models.cloud_provider import CloudProvider, CloudProviderStatus
+from backend.models.gpu_catalog import GpuCatalog
 from backend.models.gpu_configuration import GpuConfiguration, GpuConnectionStatus
+from backend.models.gpu_instance import GpuInstanceRecord, GpuInstanceStatus
 from backend.models.dataset import Dataset, DatasetStatus
 from backend.models.dataset_version import DatasetVersion, DatasetVersionStatus
 from backend.models.evaluation_job import EvaluationJob, EvaluationJobStatus, EvaluationReportStatus
@@ -16,8 +19,13 @@ __all__ = [
     "AdminAuditLog",
     "BaseModelRecord",
     "BaseModelStatus",
+    "CloudProvider",
+    "CloudProviderStatus",
+    "GpuCatalog",
     "GpuConfiguration",
     "GpuConnectionStatus",
+    "GpuInstanceRecord",
+    "GpuInstanceStatus",
     "ACTIVE_TRAINING_STATUSES",
     "Dataset",
     "DatasetStatus",

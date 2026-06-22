@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Cpu, RefreshCw, Server, ShieldCheck } from "lucide-react";
+import { Cloud, Cpu, RefreshCw, Server, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { AdminShell } from "@/components/layout/AdminShell";
@@ -11,11 +11,18 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import {
+  fetchCloudProviders,
+  fetchGpuCatalog,
+  fetchGpuInstances,
+  saveCloudProviderCredentials,
+} from "@/lib/api/cloud-gpu-client";
+import {
   fetchGpuStatus,
   restartModelServer,
   saveGpuConfig,
   validateGpuConnection,
 } from "@/lib/api/mlops-client";
+import type { CloudGpuCatalogEntry, CloudProvider, GpuInstance } from "@/types/cloud-gpu";
 import type { GpuConfiguration, GpuLiveStatus } from "@/types/mlops";
 
 function statusBadge(connected: boolean, simulation: boolean) {
@@ -31,6 +38,12 @@ export default function AdminGpuPage() {
   const [restarting, setRestarting] = useState(false);
   const [liveStatus, setLiveStatus] = useState<GpuLiveStatus | null>(null);
   const [configs, setConfigs] = useState<GpuConfiguration[]>([]);
+  const [cloudProviders, setCloudProviders] = useState<CloudProvider[]>([]);
+  const [gpuCatalog, setGpuCatalog] = useState<CloudGpuCatalogEntry[]>([]);
+  const [activeInstances, setActiveInstances] = useState<GpuInstance[]>([]);
+  const [credentialProvider, setCredentialProvider] = useState("aws");
+  const [apiKey, setApiKey] = useState("");
+  const [savingCreds, setSavingCreds] = useState(false);
 
   const [name, setName] = useState("Primary GPU");
   const [provider, setProvider] = useState("local");
@@ -42,9 +55,17 @@ export default function AdminGpuPage() {
 
   const load = useCallback(async () => {
     try {
-      const data = await fetchGpuStatus();
+      const [data, providers, catalog, instances] = await Promise.all([
+        fetchGpuStatus(),
+        fetchCloudProviders(),
+        fetchGpuCatalog(),
+        fetchGpuInstances(),
+      ]);
       setLiveStatus(data.status);
       setConfigs(data.configs);
+      setCloudProviders(providers);
+      setGpuCatalog(catalog);
+      setActiveInstances(instances);
       const active = data.configs[0];
       if (active) {
         setName(active.name);
@@ -106,6 +127,33 @@ export default function AdminGpuPage() {
     }
   };
 
+  const handleSaveCredentials = async () => {
+    if (!apiKey.trim()) {
+      toast.error("API key / token is required.");
+      return;
+    }
+    setSavingCreds(true);
+    try {
+      const credField =
+        credentialProvider === "aws"
+          ? { access_key: apiKey.split(":")[0], secret_key: apiKey.split(":")[1] ?? "" }
+          : credentialProvider === "runpod"
+            ? { api_key: apiKey }
+            : { api_token: apiKey };
+      await saveCloudProviderCredentials({
+        providerName: credentialProvider,
+        credentials: credField,
+      });
+      toast.success(`${credentialProvider} credentials saved (encrypted).`);
+      setApiKey("");
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Save failed.");
+    } finally {
+      setSavingCreds(false);
+    }
+  };
+
   const handleRestart = async () => {
     setRestarting(true);
     try {
@@ -128,6 +176,126 @@ export default function AdminGpuPage() {
       description="Configure GPU servers, validate connections, and control the model server — no SSH required."
     >
       <div className="space-y-8">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Cloud className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+              Cloud GPU Providers
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-3">
+              {cloudProviders.map((provider) => (
+                <div
+                  key={provider.id}
+                  className="rounded-lg border border-slate-200 p-4 dark:border-slate-700"
+                >
+                  <p className="font-medium uppercase">{provider.providerName}</p>
+                  <Badge variant={provider.configured ? "approved" : "secondary"} className="mt-2">
+                    {provider.configured ? "Configured" : "Not configured"}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <label className="block text-sm font-medium">Provider</label>
+                <select
+                  value={credentialProvider}
+                  onChange={(e) => setCredentialProvider(e.target.value)}
+                  className="block w-full rounded-lg border border-slate-300 bg-white/80 px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-800/80"
+                >
+                  <option value="aws">AWS</option>
+                  <option value="runpod">RunPod</option>
+                  <option value="digitalocean">DigitalOcean</option>
+                </select>
+              </div>
+              <Input
+                label="API Key / Token (encrypted at rest)"
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="AWS: access_key:secret_key"
+              />
+              <div className="flex items-end">
+                <Button loading={savingCreds} onClick={() => void handleSaveCredentials()}>
+                  Save Credentials
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>GPU Catalog & Pricing</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-700">
+                    <th className="px-3 py-2">Provider</th>
+                    <th className="px-3 py-2">GPU</th>
+                    <th className="px-3 py-2">Instance</th>
+                    <th className="px-3 py-2">VRAM</th>
+                    <th className="px-3 py-2">Region</th>
+                    <th className="px-3 py-2">$/hour</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {gpuCatalog.map((gpu) => (
+                    <tr key={gpu.id} className="border-b border-slate-100 dark:border-slate-800">
+                      <td className="px-3 py-3 uppercase">{gpu.providerName}</td>
+                      <td className="px-3 py-3">{gpu.gpuName}</td>
+                      <td className="px-3 py-3 font-mono text-xs">{gpu.instanceType}</td>
+                      <td className="px-3 py-3">{gpu.vramGb} GB</td>
+                      <td className="px-3 py-3">{gpu.region}</td>
+                      <td className="px-3 py-3">${gpu.hourlyCost.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+
+        {activeInstances.length > 0 ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Active GPU Instances</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-700">
+                      <th className="px-3 py-2">Provider</th>
+                      <th className="px-3 py-2">GPU</th>
+                      <th className="px-3 py-2">Instance ID</th>
+                      <th className="px-3 py-2">IP</th>
+                      <th className="px-3 py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeInstances.map((instance) => (
+                      <tr key={instance.id} className="border-b border-slate-100 dark:border-slate-800">
+                        <td className="px-3 py-3 uppercase">{instance.provider}</td>
+                        <td className="px-3 py-3">{instance.gpuType}</td>
+                        <td className="px-3 py-3 font-mono text-xs">{instance.instanceId}</td>
+                        <td className="px-3 py-3 font-mono text-xs">{instance.ipAddress ?? "—"}</td>
+                        <td className="px-3 py-3">
+                          <Badge variant="default">{instance.status}</Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
+
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">

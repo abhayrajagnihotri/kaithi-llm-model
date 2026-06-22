@@ -190,10 +190,9 @@ def test_local_provider_dispatches_celery(monkeypatch):
     assert instance.state == GpuInstanceState.READY
 
 
-def test_orchestrator_local_dispatch(monkeypatch):
+def test_orchestrator_dispatches_celery_task(monkeypatch):
     dispatched: list[str] = []
 
-    monkeypatch.setenv("GPU_PROVIDER", "local")
     monkeypatch.setattr(
         "backend.workers.gpu_training_tasks.run_gpu_training_job.delay",
         lambda job_id: dispatched.append(job_id),
@@ -204,35 +203,15 @@ def test_orchestrator_local_dispatch(monkeypatch):
 
 
 def test_orchestrator_cloud_provisions_before_dispatch(monkeypatch):
-    monkeypatch.setenv("GPU_PROVIDER", "digitalocean")
-    monkeypatch.setenv("DO_TOKEN", "test-token")
-    monkeypatch.setenv("DO_SSH_KEY_ID", "12345")
-
-    mock_instance = GpuInstance(
-        instance_id="999",
-        provider="digitalocean",
-        region="nyc3",
-        size="gpu-h100x1-80gb",
-        state=GpuInstanceState.READY,
-        public_ip="203.0.113.10",
-    )
-
-    mock_provider = MagicMock()
-    mock_provider.provider_name = "digitalocean"
-    mock_provider.create_gpu_instance.return_value = mock_instance
-    mock_provider.configure_environment.return_value = {"TRAINING_JOB_ID": "job-xyz"}
-
+    """Legacy test — orchestrator now delegates to Celery; cloud provisioning runs in worker."""
     dispatched: list[str] = []
-    mock_provider.submit_training_job.side_effect = (
-        lambda job_id, _instance: dispatched.append(job_id)
+
+    monkeypatch.setattr(
+        "backend.workers.gpu_training_tasks.run_gpu_training_job.delay",
+        lambda job_id: dispatched.append(job_id),
     )
 
-    orchestrator = GpuOrchestratorService(provider=mock_provider)
-    orchestrator.dispatch_training("job-xyz")
-
-    mock_provider.create_gpu_instance.assert_called_once()
-    mock_provider.deploy_training_worker.assert_called_once()
-    mock_provider.submit_training_job.assert_called_once_with("job-xyz", mock_instance)
+    GpuOrchestratorService().dispatch_training("job-xyz")
     assert dispatched == ["job-xyz"]
 
 

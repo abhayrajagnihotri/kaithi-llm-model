@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.api.admin_mlops import router as admin_mlops_router
+from backend.api.cloud_gpu import router as cloud_gpu_router
 from backend.api.model_registry import router as model_registry_router
 from backend.api.evaluation import router as evaluation_router
 from backend.api.admin_users import router as admin_users_router
@@ -145,6 +146,7 @@ def create_app() -> FastAPI:
     application.include_router(translate_router)
     application.include_router(model_registry_router, prefix="/api")
     application.include_router(admin_mlops_router)
+    application.include_router(cloud_gpu_router)
     application.include_router(evaluation_router, prefix="/api")
     application.include_router(admin_users_router, prefix="/api")
     application.include_router(datasets_router, prefix="/api")

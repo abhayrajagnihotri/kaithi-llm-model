@@ -97,7 +97,9 @@ class Settings(BaseSettings):
     gpu_instance_ready_timeout_seconds: int = Field(
         default=600, alias="GPU_INSTANCE_READY_TIMEOUT_SECONDS"
     )
-    gpu_worker_docker_image: str = Field(default="", alias="GPU_WORKER_DOCKER_IMAGE")
+    gpu_worker_docker_image: str = Field(
+        default="kaithi-training-worker:latest", alias="GPU_WORKER_DOCKER_IMAGE"
+    )
     gpu_terminate_on_complete: bool = Field(default=False, alias="GPU_TERMINATE_ON_COMPLETE")
 
     # DigitalOcean GPU
@@ -119,6 +121,16 @@ class Settings(BaseSettings):
     aws_security_group_id: str = Field(default="", alias="AWS_SECURITY_GROUP_ID")
     aws_key_name: str = Field(default="", alias="AWS_KEY_NAME")
     aws_iam_instance_profile: str = Field(default="", alias="AWS_IAM_INSTANCE_PROFILE")
+    aws_ssh_username: str = Field(default="ubuntu", alias="AWS_SSH_USERNAME")
+    aws_ssh_private_key: str = Field(default="", alias="AWS_SSH_PRIVATE_KEY")
+
+    # RunPod GPU
+    runpod_api_key: str = Field(default="", alias="RUNPOD_API_KEY")
+    runpod_template_id: str = Field(default="", alias="RUNPOD_TEMPLATE_ID")
+
+    # DigitalOcean SSH (for remote GPU verification)
+    do_ssh_username: str = Field(default="root", alias="DO_SSH_USERNAME")
+    do_ssh_private_key: str = Field(default="", alias="DO_SSH_PRIVATE_KEY")
 
     # Production inference
     inference_simulation: bool = Field(default=True, alias="INFERENCE_SIMULATION")

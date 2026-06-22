@@ -29,6 +29,12 @@ class TrainingJobItem(BaseModel):
     current_epoch: Optional[int] = None
     current_loss: Optional[float] = None
     gpu_config_id: Optional[str] = None
+    cloud_provider_id: Optional[str] = None
+    gpu_catalog_id: Optional[str] = None
+    provider: Optional[str] = None
+    gpu_type: Optional[str] = None
+    estimated_cost_usd: Optional[float] = None
+    total_epochs: Optional[int] = None
     estimated_completion_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
     started_at: Optional[datetime] = None
@@ -80,6 +86,8 @@ class TrainingStartRequest(BaseModel):
     dataset_version: Optional[str] = Field(default=None, max_length=64)
     dataset_version_id: Optional[str] = Field(default=None, max_length=36)
     training_config: Optional[TrainingConfigInput] = None
+    cloud_provider_id: Optional[str] = Field(default=None, max_length=36)
+    gpu_catalog_id: Optional[str] = Field(default=None, max_length=36)
 
 
 class TrainingJobCreateRequest(BaseModel):
@@ -135,6 +143,12 @@ def job_to_item(job: TrainingJob) -> TrainingJobItem:
         current_epoch=getattr(job, "current_epoch", None),
         current_loss=getattr(job, "current_loss", None),
         gpu_config_id=getattr(job, "gpu_config_id", None),
+        cloud_provider_id=getattr(job, "cloud_provider_id", None),
+        gpu_catalog_id=getattr(job, "gpu_catalog_id", None),
+        provider=getattr(job, "provider", None),
+        gpu_type=getattr(job, "gpu_type", None),
+        estimated_cost_usd=getattr(job, "estimated_cost_usd", None),
+        total_epochs=getattr(job, "total_epochs", None),
         estimated_completion_at=getattr(job, "estimated_completion_at", None),
         created_at=getattr(job, "created_at", None),
         started_at=job.started_at,

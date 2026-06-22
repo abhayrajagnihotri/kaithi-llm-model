@@ -367,6 +367,8 @@ def admin_training_start(
             dataset_version_id=payload.dataset_version_id,
             training_config=config_dict,
             created_by=admin.id,
+            cloud_provider_id=payload.cloud_provider_id,
+            gpu_catalog_id=payload.gpu_catalog_id,
         )
     except GpuServiceError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
