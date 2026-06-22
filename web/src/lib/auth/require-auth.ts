@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api/errors";
 import type { SessionUser, UserRole } from "@/types/user";
 
 export async function requireAuth(): Promise<SessionUser> {
-  const user = await getCurrentUser();
+  const { user } = await getCurrentUser();
 
   if (!user) {
     throw new ApiError(401, "Authentication required.");

@@ -1,7 +1,11 @@
 import { NextRequest } from "next/server";
 
+import { mapDatabaseError } from "@/lib/api/db-errors";
 import { apiSuccess, handleApiError } from "@/lib/api/errors";
-import { SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import {
+  clearSessionCookieFromResponse,
+  SESSION_COOKIE_NAME,
+} from "@/lib/auth/session";
 import { getCurrentUser } from "@/services/auth.service";
 
 export const dynamic = "force-dynamic";
@@ -17,16 +21,24 @@ export async function GET(request: NextRequest) {
       forwardedProto: request.headers.get("x-forwarded-proto"),
     });
 
-    const user = await getCurrentUser();
+    const { user, staleSession } = await getCurrentUser();
 
     if (!user) {
-      return apiSuccess({ user: null });
+      const response = apiSuccess({ user: null });
+      if (staleSession) {
+        clearSessionCookieFromResponse(response);
+      }
+      return response;
     }
 
     console.info("[auth/session] Authenticated", { userId: user.id });
 
     return apiSuccess({ user });
   } catch (error) {
+    const dbError = mapDatabaseError(error);
+    if (dbError) {
+      return dbError;
+    }
     return handleApiError(error);
   }
 }

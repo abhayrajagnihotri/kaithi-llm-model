@@ -3,7 +3,7 @@
 version: "3.9"
 
 x-common-env: &common-env
-  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
   REDIS_URL: redis://redis:6379/0
   AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
   STORAGE_BACKEND: ${STORAGE_BACKEND:-spaces}
@@ -33,11 +33,27 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ../backend/docker/postgres-entrypoint-wrapper.sh:/usr/local/bin/postgres-entrypoint-wrapper.sh:ro
+      - ../backend/docker/pg-healthcheck.sh:/usr/local/bin/pg-healthcheck.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "/bin/sh /usr/local/bin/pg-healthcheck.sh"]
       interval: 10s
       timeout: 5s
       retries: 5
+
+  db-password-sync:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: kaithi_ai
+      PGHOST: postgres
+    volumes:
+      - ../backend/docker/pg-network-verify.sh:/pg-network-verify.sh:ro
+    entrypoint: ["/bin/sh", "/pg-network-verify.sh"]
 
   redis:
     image: redis:7-alpine
@@ -60,8 +76,8 @@ services:
       LOCAL_STORAGE_ROOT: /app/data/storage
       TRAINING_OUTPUT_ROOT: /app/data/training
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-password-sync:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     volumes:
@@ -138,16 +154,17 @@ services:
       dockerfile: backend/docker/Dockerfile.frontend
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
-      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      <<: *common-env
       AI_API_URL: http://backend:8000
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://kaithi-ai.eduyogi.co}
       NEXT_PUBLIC_AI_API_URL: ${NEXT_PUBLIC_APP_URL:-https://kaithi-ai.eduyogi.co}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
     depends_on:
-      - backend
-      - postgres
+      db-password-sync:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3000:3000"
 

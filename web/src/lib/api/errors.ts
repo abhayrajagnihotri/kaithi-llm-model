@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { mapDatabaseError } from "@/lib/api/db-errors";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -23,6 +25,11 @@ export function apiSuccess<T>(data: T, status = 200) {
 export function handleApiError(error: unknown) {
   if (error instanceof ApiError) {
     return apiError(error.message, error.status);
+  }
+
+  const dbError = mapDatabaseError(error);
+  if (dbError) {
+    return dbError;
   }
 
   console.error(error);

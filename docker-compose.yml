@@ -1,7 +1,10 @@
 # Non-secret defaults. Sensitive values (AUTH_SECRET, DO_SPACES_KEY, DO_SPACES_SECRET)
 # are loaded only via env_file: .env to avoid docker-compose mangling special characters (+, /).
+#
+# PostgreSQL: POSTGRES_PASSWORD in .env is the ONLY credential source.
+# Do NOT set DATABASE_URL in .env — compose generates it for every service below.
 x-common-env: &common-env
-  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
   REDIS_URL: redis://redis:6379/0
   STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
   STORAGE_PROVIDER: ${STORAGE_PROVIDER:-s3}
@@ -45,16 +48,30 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/docker/postgres-entrypoint-wrapper.sh:/usr/local/bin/postgres-entrypoint-wrapper.sh:ro
+      - ./backend/docker/pg-healthcheck.sh:/usr/local/bin/pg-healthcheck.sh:ro
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U postgres -d kaithi_ai && PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h localhost -U postgres -d kaithi_ai -tAc 'SELECT 1' >/dev/null",
-        ]
+      test: ["CMD-SHELL", "/bin/sh /usr/local/bin/pg-healthcheck.sh"]
       interval: 5s
       timeout: 5s
       retries: 12
       start_period: 15s
+
+  # Verifies TCP auth from the Docker network (same path Prisma uses).
+  # Blocks app startup until credentials are confirmed end-to-end.
+  db-password-sync:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: kaithi_ai
+      PGHOST: postgres
+    volumes:
+      - ./backend/docker/pg-network-verify.sh:/pg-network-verify.sh:ro
+    entrypoint: ["/bin/sh", "/pg-network-verify.sh"]
 
   redis:
     image: redis:7-alpine
@@ -81,8 +98,8 @@ services:
     environment:
       <<: *common-env
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-password-sync:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       db-init:
@@ -102,8 +119,8 @@ services:
     environment:
       <<: *common-env
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-password-sync:
+        condition: service_completed_successfully
 
   migrate:
     build:
@@ -125,8 +142,8 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-password-sync:
+        condition: service_completed_successfully
 
   model-server:
     build:
@@ -150,8 +167,8 @@ services:
               count: all
               capabilities: [gpu]
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-password-sync:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       api:
@@ -169,8 +186,8 @@ services:
     environment:
       <<: *common-env
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-password-sync:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       api:
@@ -203,8 +220,8 @@ services:
               count: all
               capabilities: [gpu]
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-password-sync:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     volumes:
@@ -240,11 +257,9 @@ services:
       PORT: 3000
       AI_API_URL: http://api:8000
       <<: *common-env
-      # Must come after common-env merge — .env often has localhost, which breaks signup in Docker.
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-password-sync:
+        condition: service_completed_successfully
       db-init:
         condition: service_completed_successfully
       api:

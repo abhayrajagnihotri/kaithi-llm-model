@@ -135,17 +135,19 @@ ready=false
 for i in $(seq 1 30); do
   frontend_ok=false
   api_ok=false
-  curl -sf http://127.0.0.1:3000/ >/dev/null 2>&1 && frontend_ok=true
+  curl -sf http://127.0.0.1:3000/api/health/db >/dev/null 2>&1 && frontend_ok=true
   curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1 && api_ok=true
   if [ "$frontend_ok" = true ] && [ "$api_ok" = true ]; then
-    echo "  Frontend and API ready (${i}/30)"
+    echo "  Frontend DB + API ready (${i}/30)"
     ready=true
     break
   fi
   if [ "$frontend_ok" = true ]; then
-    echo "  Frontend ready — still waiting for API (${i}/30)"
+    echo "  Frontend DB OK — still waiting for API (${i}/30)"
+  elif curl -sf http://127.0.0.1:3000/ >/dev/null 2>&1; then
+    echo "  Frontend up but DB auth failed — run ./scripts/fix-db-now.sh (${i}/30)"
   elif [ "$api_ok" = true ]; then
-    echo "  API ready — still waiting for frontend (${i}/30)"
+    echo "  API ready — still waiting for frontend DB (${i}/30)"
   else
     printf "  waiting... (%s/30)\n" "$i"
   fi

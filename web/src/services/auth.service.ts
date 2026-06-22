@@ -66,12 +66,18 @@ export async function logoutUser(): Promise<void> {
   await clearSessionCookie();
 }
 
-export async function getCurrentUser(): Promise<SessionUser | null> {
+export type CurrentUserResult = {
+  user: SessionUser | null;
+  /** True when the JWT is valid but the user row no longer exists. */
+  staleSession: boolean;
+};
+
+export async function getCurrentUser(): Promise<CurrentUserResult> {
   const session = await getSessionUser();
 
   if (!session) {
     console.info("[auth/session] No valid session token in cookies");
-    return null;
+    return { user: null, staleSession: false };
   }
 
   const user = await findUserById(session.id);
@@ -80,9 +86,8 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     console.warn("[auth/session] Session user not found in database", {
       userId: session.id,
     });
-    await clearSessionCookie();
-    return null;
+    return { user: null, staleSession: true };
   }
 
-  return toSessionUser(user);
+  return { user: toSessionUser(user), staleSession: false };
 }

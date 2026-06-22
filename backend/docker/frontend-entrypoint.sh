@@ -3,6 +3,7 @@ set -e
 
 if [ -z "${DATABASE_URL:-}" ]; then
   echo "ERROR: DATABASE_URL is not set — signup/login will fail."
+  echo "       docker-compose generates DATABASE_URL from POSTGRES_PASSWORD."
   exit 1
 fi
 
@@ -15,7 +16,7 @@ fi
 case "$DATABASE_URL" in
   *"@localhost:"*|*"@127.0.0.1:"*)
     echo "ERROR: DATABASE_URL points at localhost inside the frontend container."
-    echo "       Use postgres:5432 (Docker Compose sets this automatically)."
+    echo "       Remove DATABASE_URL from .env — compose sets postgres:5432 automatically."
     exit 1
     ;;
 esac
@@ -31,7 +32,9 @@ if command -v nc >/dev/null 2>&1; then
 fi
 
 echo "→ Verifying PostgreSQL credentials..."
-if ! node <<'NODE'
+verified=false
+for attempt in $(seq 1 30); do
+  if node <<'NODE'
 const { Client } = require("pg");
 
 (async () => {
@@ -45,10 +48,17 @@ const { Client } = require("pg");
   }
 })();
 NODE
-then
-  echo "ERROR: DATABASE_URL password does not match PostgreSQL."
-  echo "       On the VPS run: ./scripts/ensure-postgres-credentials.sh"
-  echo "       Then: docker compose up -d --force-recreate frontend"
+  then
+    verified=true
+    break
+  fi
+  echo "→ DB auth failed (attempt ${attempt}/30), retrying in 2s..."
+  sleep 2
+done
+
+if [ "$verified" != "true" ]; then
+  echo "ERROR: DATABASE_URL password does not match PostgreSQL after 30 attempts."
+  echo "       On the VPS run: ./scripts/fix-db-now.sh"
   exit 1
 fi
 

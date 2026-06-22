@@ -116,17 +116,21 @@ echo ""
 echo "--- Frontend database ---"
 FE_DB="$($DC exec -T frontend printenv DATABASE_URL 2>/dev/null | tr -d '\r' || true)"
 if [ -n "$FE_DB" ]; then
-  if echo "$FE_DB" | grep -qE 'postgres:postgres@postgres:5432'; then
-    pass "Frontend DATABASE_URL uses Docker network credentials"
-  elif echo "$FE_DB" | grep -qE '@postgres:5432'; then
-    fail "Frontend DATABASE_URL password mismatch — run ./scripts/ensure-postgres-credentials.sh"
+  if echo "$FE_DB" | grep -qE '@postgres:5432/kaithi_ai'; then
+    pass "Frontend DATABASE_URL uses Docker network host (postgres:5432)"
   elif echo "$FE_DB" | grep -qE '@localhost:5432|@127\.0\.0\.1:5432'; then
-    fail "Frontend DATABASE_URL uses localhost — signup will fail (use postgres:5432)"
+    fail "Frontend DATABASE_URL uses localhost — remove DATABASE_URL from .env and recreate frontend"
   else
-    warn "Frontend DATABASE_URL host is not postgres: ${FE_DB}"
+    warn "Frontend DATABASE_URL host unexpected: ${FE_DB}"
   fi
 else
   fail "Frontend DATABASE_URL is empty"
+fi
+
+if grep -qE '^DATABASE_URL=' .env 2>/dev/null; then
+  fail ".env still has DATABASE_URL — run ./scripts/ensure-postgres-credentials.sh (compose generates it)"
+else
+  pass ".env does not override DATABASE_URL (POSTGRES_PASSWORD is source of truth)"
 fi
 
 if $DC exec -T frontend node -e "
