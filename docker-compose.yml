@@ -3,8 +3,9 @@
 #
 # PostgreSQL: POSTGRES_PASSWORD in .env is the ONLY credential source.
 # Do NOT set DATABASE_URL in .env — compose generates it for every service below.
+x-db-url: &db-url postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
 x-common-env: &common-env
-  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
+  DATABASE_URL: *db-url
   REDIS_URL: redis://redis:6379/0
   STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
   STORAGE_PROVIDER: ${STORAGE_PROVIDER:-s3}
@@ -257,6 +258,7 @@ services:
       PORT: 3000
       AI_API_URL: http://api:8000
       <<: *common-env
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
     depends_on:
       db-password-sync:
         condition: service_completed_successfully

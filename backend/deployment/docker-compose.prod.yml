@@ -2,8 +2,9 @@
 
 version: "3.9"
 
+x-db-url: &db-url postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
 x-common-env: &common-env
-  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
+  DATABASE_URL: *db-url
   REDIS_URL: redis://redis:6379/0
   AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
   STORAGE_BACKEND: ${STORAGE_BACKEND:-spaces}
@@ -155,6 +156,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
       AI_API_URL: http://backend:8000
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://kaithi-ai.eduyogi.co}
       NEXT_PUBLIC_AI_API_URL: ${NEXT_PUBLIC_APP_URL:-https://kaithi-ai.eduyogi.co}
