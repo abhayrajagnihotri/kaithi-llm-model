@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { DashboardShell } from "@/components/layout/DashboardShell";
+import { CombinedFileUpload } from "@/components/upload/CombinedFileUpload";
 import { ImageUploadZone } from "@/components/upload/ImageUploadZone";
 import { TextFileUpload } from "@/components/upload/TextFileUpload";
 import { Alert } from "@/components/ui/Alert";
@@ -65,7 +66,6 @@ export default function UploadPage() {
 
   const [combinedFile, setCombinedFile] = useState<File>();
   const [combinedPreview, setCombinedPreview] = useState<string>();
-  const [combinedFileName, setCombinedFileName] = useState<string>();
 
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [uploadError, setUploadError] = useState("");
@@ -89,7 +89,6 @@ export default function UploadPage() {
   const resetCombinedFields = () => {
     setCombinedFile(undefined);
     setCombinedPreview(undefined);
-    setCombinedFileName(undefined);
   };
 
   const handleModeChange = (mode: DatasetUploadMode) => {
@@ -162,19 +161,10 @@ export default function UploadPage() {
     }
   };
 
-  const handleCombinedFileChange = (
-    content: string | undefined,
-    name: string | undefined,
-  ) => {
-    setCombinedPreview(content);
-    setCombinedFileName(name);
+  const handleCombinedFileChange = (file: File | undefined, preview?: string) => {
+    setCombinedFile(file);
+    setCombinedPreview(preview);
     setFieldErrors((prev) => ({ ...prev, combinedFile: undefined }));
-
-    if (content && name) {
-      setCombinedFile(new File([content], name, { type: "text/plain" }));
-    } else {
-      setCombinedFile(undefined);
-    }
   };
 
   const validateSeparate = (): FieldErrors => {
@@ -421,17 +411,17 @@ export default function UploadPage() {
             <CardHeader>
               <CardTitle>Upload Combined Kaithi + Hindi File</CardTitle>
               <CardDescription>
-                Upload a single TXT, JSON, or JSONL file that contains both Kaithi and Hindi data.
+                Upload a single JSON, JSONL, TXT, or PDF file that contains both Kaithi and Hindi data.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <TextFileUpload
-                value={combinedPreview}
-                fileName={combinedFileName}
+              <CombinedFileUpload
+                file={combinedFile}
+                preview={combinedPreview}
                 onChange={handleCombinedFileChange}
                 onError={(message) => toast.error(message)}
                 label="Combined Kaithi + Hindi file"
-                description="The file should include Kaithi script or text along with the Hindi translation."
+                description="JSON/JSONL: structured pairs. TXT: line or labeled pairs. PDF: text extraction with OCR fallback."
               />
               {fieldErrors.combinedFile ? (
                 <p className="text-sm text-red-600 dark:text-red-400">

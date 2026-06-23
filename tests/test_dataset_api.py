@@ -115,3 +115,23 @@ def test_combined_upload_requires_file(api_client):
     )
     assert response.status_code == 422
     assert "combined" in response.json()["error"].lower()
+
+
+def test_combined_pdf_upload_success(api_client):
+    response = api_client.post(
+        "/api/datasets/upload",
+        data={"upload_mode": "combined"},
+        files={"file": ("pairs.pdf", io.BytesIO(b"%PDF-1.4\n%EOF"), "application/pdf")},
+    )
+    assert response.status_code == 201
+    assert response.json()["success"] is True
+
+
+def test_combined_rejects_invalid_extension(api_client):
+    response = api_client.post(
+        "/api/datasets/upload",
+        data={"upload_mode": "combined"},
+        files={"file": ("page.png", io.BytesIO(make_png_bytes()), "image/png")},
+    )
+    assert response.status_code == 422
+    assert "combined" in response.json()["error"].lower() or "Unsupported" in response.json()["error"]

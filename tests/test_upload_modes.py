@@ -122,3 +122,25 @@ async def test_separate_hindi_file_upload(db_session, temp_storage_root, monkeyp
     )
 
     assert result.success is True
+
+
+@pytest.mark.asyncio
+async def test_combined_pdf_upload_persists_dataset(db_session, temp_storage_root, monkeypatch):
+    monkeypatch.setattr(
+        "backend.services.dataset_service.process_dataset_task.delay",
+        lambda dataset_id: None,
+    )
+
+    service = DatasetService(db_session)
+    upload = UploadFile(filename="pairs.pdf", file=io.BytesIO(b"%PDF-1.4\n%EOF"))
+
+    result = await service.upload_dataset(
+        user_id="user-123",
+        upload_mode="combined",
+        file=upload,
+    )
+
+    assert result.success is True
+    saved = db_session.get(Dataset, result.dataset_id)
+    assert saved is not None
+    assert saved.file_name == "pairs.pdf"

@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tiff", ".tif"}
 ALLOWED_TEXT_EXTENSIONS = {".txt", ".json", ".jsonl"}
+ALLOWED_COMBINED_EXTENSIONS = {".txt", ".json", ".jsonl", ".pdf"}
 ALLOWED_EXTENSIONS = ALLOWED_IMAGE_EXTENSIONS | ALLOWED_TEXT_EXTENSIONS
 
 ALLOWED_IMAGE_TYPES = {
@@ -29,7 +30,8 @@ ALLOWED_TEXT_TYPES = {
     "application/x-ndjson",
     "text/json",
 }
-ALLOWED_MIME_TYPES = ALLOWED_IMAGE_TYPES | ALLOWED_TEXT_TYPES
+ALLOWED_PDF_TYPES = {"application/pdf"}
+ALLOWED_MIME_TYPES = ALLOWED_IMAGE_TYPES | ALLOWED_TEXT_TYPES | ALLOWED_PDF_TYPES
 
 EXTENSION_TO_MIME = {
     ".png": "image/png",
@@ -40,7 +42,14 @@ EXTENSION_TO_MIME = {
     ".txt": "text/plain",
     ".json": "application/json",
     ".jsonl": "application/x-ndjson",
+    ".pdf": "application/pdf",
 }
+
+
+def allowed_extensions_for_upload(upload_mode: str | None = None) -> set[str]:
+    if (upload_mode or "").strip().lower() == "combined":
+        return set(ALLOWED_COMBINED_EXTENSIONS)
+    return ALLOWED_EXTENSIONS
 
 MIN_IMAGE_WIDTH = 32
 MIN_IMAGE_HEIGHT = 32
@@ -87,6 +96,7 @@ def validate_upload_request(
     content_type: str | None,
     data: bytes,
     max_bytes: int,
+    upload_mode: str | None = None,
 ) -> UploadValidationResult:
     """Fast validation at upload time before storage write."""
     if not data:
@@ -96,7 +106,13 @@ def validate_upload_request(
         return UploadValidationResult(False, f"File exceeds {max_bytes // (1024 * 1024)} MB limit.")
 
     ext = file_extension(filename)
-    if ext not in ALLOWED_EXTENSIONS:
+    allowed = allowed_extensions_for_upload(upload_mode)
+    if ext not in allowed:
+        if (upload_mode or "").strip().lower() == "combined":
+            return UploadValidationResult(
+                False,
+                "Unsupported combined file format. Allowed: JSON, JSONL, TXT, PDF.",
+            )
         return UploadValidationResult(
             False,
             "Unsupported file extension. Allowed: png, jpg, jpeg, tiff, txt, json, jsonl.",
@@ -116,6 +132,10 @@ def validate_upload_request(
                 img.verify()
         except (UnidentifiedImageError, OSError) as exc:
             return UploadValidationResult(False, f"Corrupted or invalid image file: {exc}")
+
+    if ext == ".pdf":
+        if not data.startswith(b"%PDF"):
+            return UploadValidationResult(False, "Invalid or corrupted PDF file.")
 
     if ext in ALLOWED_TEXT_EXTENSIONS:
         try:
@@ -146,10 +166,11 @@ def validate_dataset_file(
 
     ext = file_extension(filename)
     normalized_type = normalize_content_type(content_type, filename)
+    allowed = ALLOWED_EXTENSIONS | ALLOWED_COMBINED_EXTENSIONS
 
-    if ext not in ALLOWED_EXTENSIONS:
+    if ext not in allowed:
         errors.append(f"Unsupported format extension: {ext or 'none'}")
-    if normalized_type not in ALLOWED_MIME_TYPES and ext not in ALLOWED_EXTENSIONS:
+    if normalized_type not in ALLOWED_MIME_TYPES and ext not in allowed:
         errors.append(f"Unsupported MIME type: {normalized_type}")
 
     if content_hash in existing_hashes:
@@ -164,6 +185,10 @@ def validate_dataset_file(
         text_errors, text_score = _validate_text(data, ext)
         errors.extend(text_errors)
         score = min(score, text_score)
+    elif ext == ".pdf":
+        if not data.startswith(b"%PDF"):
+            errors.append("Invalid or corrupted PDF file.")
+            score = 0.0
 
     passed = len(errors) == 0
     logger.info(

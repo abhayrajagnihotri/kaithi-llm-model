@@ -140,6 +140,7 @@ class DatasetService:
             content_type=content_type,
             data=data,
             max_bytes=self._settings.max_upload_bytes,
+            upload_mode=mode.value,
         )
         if not upload_check.valid:
             return UploadResult(

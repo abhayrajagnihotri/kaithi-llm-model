@@ -24,6 +24,7 @@ from backend.models.dataset import (
     ProcessingStatus,
     ValidationStatus,
 )
+from backend.services.combined_file_parser import parse_combined_upload
 from backend.services.pipeline import pair_signature, run_pipeline
 from backend.services.storage import (
     FOLDER_FAILED,
@@ -67,7 +68,15 @@ class DatasetProcessor:
             return self._failure(validation_score, f"Failed to read stored file: {exc}")
 
         metadata = self._read_upload_metadata(dataset)
-        raw_records = self._extract_raw_records(raw_bytes, dataset, metadata)
+        if metadata.get("upload_mode") == "combined":
+            parsed = parse_combined_upload(raw_bytes, dataset.file_name)
+            if parsed.error:
+                return self._failure(validation_score, parsed.error)
+            raw_records = list(parsed.records)
+            if parsed.extraction_method:
+                metadata = {**metadata, "pdf_extraction_method": parsed.extraction_method}
+        else:
+            raw_records = self._extract_raw_records(raw_bytes, dataset, metadata)
         if not raw_records:
             return self._failure(validation_score, "No records found in uploaded file.")
 
