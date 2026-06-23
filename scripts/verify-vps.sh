@@ -32,6 +32,33 @@ container_running() {
   [ "$(docker inspect -f '{{.State.Status}}' "$id" 2>/dev/null || echo exited)" = "running" ]
 }
 
+uses_external_db() {
+  local url="${DATABASE_URL:-}"
+  if [ -z "$url" ] && [ -f .env ]; then
+    url="$(grep -E '^DATABASE_URL=' .env | head -1 | cut -d= -f2- | tr -d ' \"' || true)"
+  fi
+  case "$url" in
+    *aivencloud.com*|*aiven.io*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+table_exists_via_frontend() {
+  local table_name=$1
+  $DC exec -T -e TABLE_NAME="$table_name" frontend node -e '
+const { PrismaClient } = require("@prisma/client");
+const prisma = new PrismaClient();
+const table = process.env.TABLE_NAME;
+prisma.$queryRawUnsafe(
+  "SELECT 1 AS ok FROM information_schema.tables WHERE table_schema='"'"'public'"'"' AND table_name=$1",
+  table,
+)
+  .then((rows) => process.exit(Array.isArray(rows) && rows.length > 0 ? 0 : 1))
+  .catch(() => process.exit(1))
+  .finally(() => prisma.$disconnect());
+' >/dev/null 2>&1
+}
+
 echo "=== Kaithi VPS verification ==="
 echo ""
 
@@ -153,7 +180,19 @@ fi
 # 5. Database tables
 echo ""
 echo "--- Database ---"
-if container_running postgres 2>/dev/null; then
+if uses_external_db; then
+  if table_exists_via_frontend "users"; then
+    pass "users table exists on Aiven (signup ready)"
+  else
+    fail "users table missing on Aiven — run Prisma migrate / db-init"
+  fi
+
+  if table_exists_via_frontend "datasets"; then
+    pass "datasets table exists on Aiven (upload ready)"
+  else
+    warn "datasets table missing on Aiven — run: $DC exec api alembic -c /app/alembic.ini upgrade head"
+  fi
+elif container_running postgres 2>/dev/null; then
   if $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc "SELECT 1 FROM information_schema.tables WHERE table_name='users'" 2>/dev/null | grep -q 1; then
     pass "users table exists (signup ready)"
   else

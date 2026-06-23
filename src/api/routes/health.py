@@ -2,14 +2,12 @@
 
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
 from backend.config.settings import get_settings
 from backend.services.storage import StorageError, check_storage_connection
-from src.api.dependencies.providers import get_ocr_service, get_translation_service
+from src.api.dependencies import providers
 from src.api.schemas.health_schema import ComponentHealth, HealthResponse, ServiceStatus
-from src.api.services.ocr_service import OCRService
-from src.api.services.translation_service import TranslationService
 
 logger = logging.getLogger(__name__)
 
@@ -27,24 +25,25 @@ _APP_VERSION = "1.0.0"
         "Aggregate status is ``ok`` only when all components report ``ok``."
     ),
 )
-def health_check(
-    ocr_service: OCRService = Depends(get_ocr_service),
-    translation_service: TranslationService = Depends(get_translation_service),
-) -> HealthResponse:
-    """Return liveness status for the API and all service components.
-
-    Args:
-        ocr_service: Injected OCR service singleton.
-        translation_service: Injected translation service singleton.
-
-    Returns:
-        :class:`~src.api.schemas.health_schema.HealthResponse` with per-component detail.
-    """
+def health_check() -> HealthResponse:
+    """Return liveness status without eagerly loading heavy ML models."""
+    settings = get_settings()
     components: dict[str, ComponentHealth] = {
-        "ocr_service": _probe(ocr_service.is_ready, "ocr_service"),
-        "translation_service": _probe(translation_service.is_ready, "translation_service"),
+        "ocr_service": _probe_optional_service(providers._ocr_service, "ocr_service"),
+        "translation_service": _probe_optional_service(
+            providers._translation_service,
+            "translation_service",
+        ),
         "storage": _probe_storage(),
     }
+
+    if settings.inference_simulation:
+        for name in ("ocr_service", "translation_service"):
+            if components[name].detail and "lazy" in components[name].detail:
+                components[name] = ComponentHealth(
+                    status=ServiceStatus.OK,
+                    detail="simulation mode",
+                )
 
     aggregate = (
         ServiceStatus.OK
@@ -71,17 +70,11 @@ def _probe_storage() -> ComponentHealth:
     return ComponentHealth(status=ServiceStatus.OK, detail=f"backend={settings.storage_backend}")
 
 
-def _probe(is_ready: bool, name: str) -> ComponentHealth:
-    """Build a :class:`ComponentHealth` from a boolean readiness flag.
-
-    Args:
-        is_ready: ``True`` if the component considers itself healthy.
-        name: Component name used in log messages.
-
-    Returns:
-        A :class:`ComponentHealth` instance.
-    """
-    if is_ready:
+def _probe_optional_service(service, name: str) -> ComponentHealth:
+    """Report readiness without constructing heavy ML singletons on first probe."""
+    if service is None:
+        return ComponentHealth(status=ServiceStatus.OK, detail=f"{name} lazy (not loaded)")
+    if service.is_ready:
         return ComponentHealth(status=ServiceStatus.OK)
     logger.warning("Component '%s' reported not-ready.", name)
     return ComponentHealth(
