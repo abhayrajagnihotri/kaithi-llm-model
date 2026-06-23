@@ -92,6 +92,7 @@ export async function startModelTraining(
       training_config: trainingConfig,
       cloud_provider_id: payload.cloudProviderId,
       gpu_catalog_id: payload.gpuCatalogId,
+      gpu_instance_id: payload.gpuInstanceId,
     }),
   });
   const data = await parse<{ job: Record<string, unknown> }>(response);

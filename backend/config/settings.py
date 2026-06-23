@@ -93,6 +93,13 @@ class Settings(BaseSettings):
     gpu_worker_poll_seconds: int = Field(default=30, alias="GPU_WORKER_POLL_SECONDS")
 
     # GPU cloud orchestration
+    # gpu_mode: "cloud" (admin-managed cloud GPU pool) — the default and only
+    # supported production mode. "local" is reserved for development.
+    gpu_mode: str = Field(default="cloud", alias="GPU_MODE")
+    # Comma-separated providers exposed in the admin UI / spawn API.
+    supported_providers_raw: str = Field(
+        default="aws,digitalocean,runpod", alias="SUPPORTED_PROVIDERS"
+    )
     gpu_provider: str = Field(default="local", alias="GPU_PROVIDER")
     gpu_instance_ready_timeout_seconds: int = Field(
         default=600, alias="GPU_INSTANCE_READY_TIMEOUT_SECONDS"
@@ -101,6 +108,10 @@ class Settings(BaseSettings):
         default="kaithi-training-worker:latest", alias="GPU_WORKER_DOCKER_IMAGE"
     )
     gpu_terminate_on_complete: bool = Field(default=False, alias="GPU_TERMINATE_ON_COMPLETE")
+
+    @property
+    def supported_providers(self) -> list[str]:
+        return [p.strip().lower() for p in self.supported_providers_raw.split(",") if p.strip()]
 
     # DigitalOcean GPU
     do_token: str = Field(default="", alias="DO_TOKEN")
@@ -277,7 +288,7 @@ class Settings(BaseSettings):
             return value.strip().strip('"').strip("'")
         return value
 
-    @field_validator("storage_backend", "storage_provider", "gpu_provider")
+    @field_validator("storage_backend", "storage_provider", "gpu_provider", "gpu_mode")
     @classmethod
     def normalize_lowercase(cls, value: str) -> str:
         return value.strip().lower()

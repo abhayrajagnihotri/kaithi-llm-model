@@ -94,6 +94,9 @@ def training_start(
             training_config=config_dict,
             created_by=admin.id,
             dispatch=True,
+            cloud_provider_id=payload.cloud_provider_id,
+            gpu_catalog_id=payload.gpu_catalog_id,
+            gpu_instance_id=payload.gpu_instance_id,
         )
     except TrainingJobError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

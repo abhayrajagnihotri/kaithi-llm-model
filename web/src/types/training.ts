@@ -69,4 +69,5 @@ export interface StartTrainingPayload {
   trainingConfig?: TrainingConfig;
   cloudProviderId?: string;
   gpuCatalogId?: string;
+  gpuInstanceId?: string;
 }

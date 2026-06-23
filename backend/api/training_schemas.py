@@ -88,6 +88,8 @@ class TrainingStartRequest(BaseModel):
     training_config: Optional[TrainingConfigInput] = None
     cloud_provider_id: Optional[str] = Field(default=None, max_length=36)
     gpu_catalog_id: Optional[str] = Field(default=None, max_length=36)
+    # Preferred: attach an existing GPU from the pool (created in the Admin GPU dashboard).
+    gpu_instance_id: Optional[str] = Field(default=None, max_length=36)
 
 
 class TrainingJobCreateRequest(BaseModel):

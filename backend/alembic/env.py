@@ -13,6 +13,7 @@ from backend.models import (  # noqa: F401
     dataset_version,
     gpu_catalog,
     gpu_instance,
+    gpu_usage_log,
     model_registry,
     training_job,
 )

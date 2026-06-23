@@ -45,6 +45,7 @@ class TrainingJobService:
         dispatch: bool = True,
         cloud_provider_id: str | None = None,
         gpu_catalog_id: str | None = None,
+        gpu_instance_id: str | None = None,
     ) -> TrainingJob:
         """Admin manual trigger — create job and optionally dispatch to GPU worker."""
         version = self._resolve_version(db, dataset_version_id, dataset_version)
@@ -62,6 +63,8 @@ class TrainingJobService:
         if self._has_active_job(db):
             raise TrainingJobError("Another training job is already active.")
 
+        self._validate_gpu_instance(db, gpu_instance_id)
+
         fine_tune = FineTuneConfig.from_dict(training_config)
         job = self._create_job_record(
             db,
@@ -71,6 +74,7 @@ class TrainingJobService:
             created_by=created_by,
             cloud_provider_id=cloud_provider_id,
             gpu_catalog_id=gpu_catalog_id,
+            gpu_instance_id=gpu_instance_id,
         )
 
         if dispatch:
@@ -243,6 +247,7 @@ class TrainingJobService:
         training_type: str = "fine_tune",
         cloud_provider_id: str | None = None,
         gpu_catalog_id: str | None = None,
+        gpu_instance_id: str | None = None,
     ) -> TrainingJob:
         from backend.services.cloud_provider_service import CloudProviderService
 
@@ -262,7 +267,18 @@ class TrainingJobService:
         estimated_cost = None
         total_epochs = fine_tune.epochs
 
-        if cloud_provider_id and gpu_catalog_id:
+        # Preferred path: an existing pool GPU was selected — derive provider/gpu
+        # from the instance record and skip auto-provisioning entirely.
+        if gpu_instance_id:
+            from backend.models.gpu_instance import GpuInstanceRecord
+
+            instance = db.get(GpuInstanceRecord, gpu_instance_id)
+            if instance is not None:
+                provider_name = instance.provider
+                gpu_type = instance.gpu_type
+                cloud_provider_id = cloud_provider_id or instance.provider_id
+                gpu_catalog_id = gpu_catalog_id or instance.catalog_id
+        elif cloud_provider_id and gpu_catalog_id:
             cloud_svc = CloudProviderService()
             provider_record = cloud_svc.get_provider_record(db, cloud_provider_id)
             catalog = cloud_svc.get_catalog_entry(db, gpu_catalog_id)
@@ -289,6 +305,7 @@ class TrainingJobService:
             dataset_ids_json=json.dumps(source_ids),
             cloud_provider_id=cloud_provider_id,
             gpu_catalog_id=gpu_catalog_id,
+            gpu_instance_id=gpu_instance_id,
             provider=provider_name or settings.gpu_provider,
             gpu_type=gpu_type,
             estimated_cost_usd=estimated_cost,
@@ -304,6 +321,27 @@ class TrainingJobService:
         db.commit()
         db.refresh(job)
         return job
+
+    @staticmethod
+    def _validate_gpu_instance(db: Session, gpu_instance_id: str | None) -> None:
+        """Ensure a selected pool GPU is usable before queuing training."""
+        if not gpu_instance_id:
+            return
+        from backend.models.gpu_instance import (
+            TERMINAL_GPU_STATUSES,
+            GpuInstanceRecord,
+            GpuInstanceStatus,
+        )
+
+        instance = db.get(GpuInstanceRecord, gpu_instance_id)
+        if instance is None:
+            raise TrainingJobError("Selected GPU instance was not found.")
+        if instance.status in TERMINAL_GPU_STATUSES:
+            raise TrainingJobError(
+                f"Selected GPU is unavailable (status={instance.status.value})."
+            )
+        if instance.status in {GpuInstanceStatus.RUNNING, GpuInstanceStatus.TRAINING}:
+            raise TrainingJobError("Selected GPU is busy running another workload.")
 
     def _has_active_job(self, db: Session) -> bool:
         count = (

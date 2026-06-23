@@ -19,7 +19,7 @@ from backend.api.admin_users import router as admin_users_router
 from backend.api.dataset_versions import router as dataset_versions_router
 from backend.api.datasets import router as datasets_router
 from backend.api.model import router as model_router
-from backend.api.gpu import router as gpu_router
+from backend.api.gpu_lifecycle import router as gpu_router
 from backend.api.training import router as training_router
 from backend.api.translate_prod import router as translate_prod_router
 from backend.config.settings import get_settings

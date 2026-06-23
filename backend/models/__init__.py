@@ -3,7 +3,14 @@ from backend.models.base_model import BaseModelRecord, BaseModelStatus
 from backend.models.cloud_provider import CloudProvider, CloudProviderStatus
 from backend.models.gpu_catalog import GpuCatalog
 from backend.models.gpu_configuration import GpuConfiguration, GpuConnectionStatus
-from backend.models.gpu_instance import GpuInstanceRecord, GpuInstanceStatus
+from backend.models.gpu_instance import (
+    ACTIVE_GPU_STATUSES,
+    TERMINAL_GPU_STATUSES,
+    GpuInstanceRecord,
+    GpuInstanceStatus,
+    GpuPurpose,
+)
+from backend.models.gpu_usage_log import GpuUsageLog
 from backend.models.dataset import Dataset, DatasetStatus
 from backend.models.dataset_version import DatasetVersion, DatasetVersionStatus
 from backend.models.evaluation_job import EvaluationJob, EvaluationJobStatus, EvaluationReportStatus
@@ -26,6 +33,10 @@ __all__ = [
     "GpuConnectionStatus",
     "GpuInstanceRecord",
     "GpuInstanceStatus",
+    "GpuPurpose",
+    "GpuUsageLog",
+    "ACTIVE_GPU_STATUSES",
+    "TERMINAL_GPU_STATUSES",
     "ACTIVE_TRAINING_STATUSES",
     "Dataset",
     "DatasetStatus",
