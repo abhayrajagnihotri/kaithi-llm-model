@@ -33,7 +33,7 @@ export function TextFileUpload({
       const ext = `.${file.name.split(".").pop()?.toLowerCase() ?? ""}`;
 
       if (!ALLOWED_TEXT_EXTENSIONS.includes(ext)) {
-        onError("Unsupported format. Use TXT or JSON.");
+        onError("Unsupported format. Use TXT, JSON, or JSONL.");
         event.target.value = "";
         return;
       }
@@ -94,10 +94,10 @@ export function TextFileUpload({
       ) : (
         <label className="flex cursor-pointer items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-sm text-slate-600 transition hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-slate-600 dark:bg-slate-800/50 dark:text-slate-400 dark:hover:border-indigo-500">
           <FileText className="mr-2 h-4 w-4" />
-          Upload TXT or JSON file
+          Upload TXT, JSON, or JSONL file
           <input
             type="file"
-            accept=".txt,.json"
+            accept=".txt,.json,.jsonl"
             className="sr-only"
             onChange={handleFileChange}
           />

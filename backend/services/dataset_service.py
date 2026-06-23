@@ -22,6 +22,12 @@ from backend.services.storage import (
     public_storage_reference,
     upload_file,
 )
+from backend.services.upload_validation import (
+    UploadMode,
+    UploadSource,
+    parse_upload_mode,
+    validate_upload_inputs,
+)
 from backend.services.validation import normalize_content_type, validate_upload_request
 from backend.workers.dataset_tasks import process_dataset_task
 
@@ -56,28 +62,68 @@ class DatasetService:
         self,
         *,
         user_id: str,
-        file: UploadFile,
+        file: UploadFile | None = None,
+        hindi_file: UploadFile | None = None,
         language: str = "kaithi",
+        upload_mode: str = UploadMode.SEPARATE.value,
         kaithi_text: str | None = None,
         hindi_text: str | None = None,
         content_length: int | None = None,
     ) -> UploadResult:
-        hindi = (hindi_text or "").strip()
-        if not hindi:
+        mode = parse_upload_mode(upload_mode)
+        input_check = validate_upload_inputs(
+            mode,
+            file=file,
+            hindi_file=hindi_file,
+            kaithi_text=kaithi_text,
+            hindi_text=hindi_text,
+        )
+        if not input_check.valid:
             return UploadResult(
                 success=False,
                 dataset_id=None,
                 status=None,
                 file_url=None,
                 message="Upload failed",
-                error="Hindi translation is required.",
+                error=input_check.error,
             )
 
-        optional_kaithi = (kaithi_text or "").strip()
+        kaithi = (kaithi_text or "").strip()
+        hindi = (hindi_text or "").strip()
+        hindi_file_name: str | None = None
 
-        filename = file.filename or "upload.bin"
-        content_type = normalize_content_type(file.content_type, filename)
-        data = await file.read()
+        if hindi_file and (hindi_file.filename or "").strip():
+            hindi_bytes = await hindi_file.read()
+            hindi_from_file, hindi_file_name, read_error = self._read_text_upload(
+                hindi_bytes,
+                hindi_file.filename or "hindi.txt",
+            )
+            if read_error:
+                return UploadResult(
+                    success=False,
+                    dataset_id=None,
+                    status=None,
+                    file_url=None,
+                    message="Upload failed",
+                    error=read_error,
+                )
+            hindi = hindi or hindi_from_file
+
+        prepared = await self._prepare_primary_file(
+            mode=mode,
+            file=file,
+            kaithi_text=kaithi,
+            hindi_text=hindi,
+        )
+        if isinstance(prepared, UploadResult):
+            return prepared
+
+        filename, content_type, data = prepared
+        upload_source = (
+            UploadSource.COMBINED_KAITHI_HINDI
+            if mode is UploadMode.COMBINED
+            else UploadSource.SEPARATE_KAITHI_HINDI
+        )
 
         if content_length is not None and content_length > self._settings.max_upload_bytes:
             return UploadResult(
@@ -135,8 +181,11 @@ class DatasetService:
             status=DatasetStatus.UPLOADED,
             metadata_json=json.dumps(
                 {
-                    "kaithi_text": optional_kaithi or None,
-                    "hindi_text": hindi,
+                    "upload_mode": mode.value,
+                    "upload_source": upload_source.value,
+                    "kaithi_text": kaithi or None,
+                    "hindi_text": hindi or None,
+                    "hindi_file_name": hindi_file_name,
                 },
                 ensure_ascii=False,
             ),
@@ -338,6 +387,54 @@ class DatasetService:
             report = payload.get("pipeline_report")
             return report if isinstance(report, dict) else None
         return None
+
+    @staticmethod
+    def _read_text_upload(
+        data: bytes,
+        filename: str,
+    ) -> tuple[str, str, str | None]:
+        if not data:
+            return "", filename, "Hindi file is empty."
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return "", filename, "Hindi file must be valid UTF-8."
+        stripped = text.strip()
+        if not stripped:
+            return "", filename, "Hindi file is empty."
+        return stripped, filename, None
+
+    async def _prepare_primary_file(
+        self,
+        *,
+        mode: UploadMode,
+        file: UploadFile | None,
+        kaithi_text: str,
+        hindi_text: str,
+    ) -> tuple[str, str, bytes] | UploadResult:
+        if file and (file.filename or "").strip():
+            filename = file.filename or "upload.bin"
+            content_type = normalize_content_type(file.content_type, filename)
+            data = await file.read()
+            return filename, content_type, data
+
+        if mode is UploadMode.COMBINED:
+            return UploadResult(
+                success=False,
+                dataset_id=None,
+                status=None,
+                file_url=None,
+                message="Upload failed",
+                error="Upload a combined Kaithi + Hindi file.",
+            )
+
+        record: dict[str, str] = {}
+        if kaithi_text:
+            record["kaithi_text"] = kaithi_text
+        if hindi_text:
+            record["hindi"] = hindi_text
+        data = json.dumps(record, ensure_ascii=False).encode("utf-8")
+        return "kaithi-hindi-pair.json", "application/json", data
 
     def get_statistics(self, user_id: str | None = None) -> DatasetStatistics:
         query = select(Dataset.status, func.count()).group_by(Dataset.status)

@@ -28,25 +28,42 @@ function mapDataset(raw: Record<string, unknown>): DatasetEntry {
   };
 }
 
+export type DatasetUploadMode = "separate" | "combined";
+
 export interface DatasetUploadPayload {
-  file: File;
-  hindiText: string;
+  uploadMode: DatasetUploadMode;
+  /** Kaithi script file or combined Kaithi + Hindi file */
+  file?: File;
+  /** Hindi reference file (separate mode only) */
+  hindiFile?: File;
+  hindiText?: string;
   kaithiText?: string;
   language?: string;
 }
 
 export async function uploadDatasetApi({
+  uploadMode,
   file,
+  hindiFile,
   hindiText,
   kaithiText,
   language = "kaithi",
 }: DatasetUploadPayload): Promise<DatasetUploadResult> {
   const formData = new FormData();
-  formData.append("file", file);
+  formData.append("upload_mode", uploadMode);
   formData.append("language", language);
-  formData.append("hindi_text", hindiText);
+
+  if (file) {
+    formData.append("file", file);
+  }
+  if (hindiFile) {
+    formData.append("hindi_file", hindiFile);
+  }
   if (kaithiText) {
     formData.append("kaithi_text", kaithiText);
+  }
+  if (hindiText) {
+    formData.append("hindi_text", hindiText);
   }
 
   const response = await fetch("/api/datasets/upload", {

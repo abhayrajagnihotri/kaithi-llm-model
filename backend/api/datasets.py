@@ -37,20 +37,39 @@ router = APIRouter(prefix="/datasets", tags=["Datasets"])
     summary="Upload a dataset file",
 )
 async def upload_dataset(
-    file: UploadFile = File(..., description="Kaithi image or text file"),
+    upload_mode: str = Form(
+        default="separate",
+        description="Upload workflow: separate Kaithi/Hindi inputs or a combined file",
+    ),
+    file: Optional[UploadFile] = File(
+        default=None,
+        description="Kaithi script file, or combined Kaithi + Hindi file",
+    ),
+    hindi_file: Optional[UploadFile] = File(
+        default=None,
+        description="Optional Hindi reference file (separate upload mode only)",
+    ),
     language: str = Form(default="kaithi"),
-    kaithi_text: Optional[str] = Form(default=None, description="Optional Kaithi text transcript"),
-    hindi_text: Optional[str] = Form(default=None, description="Required Hindi translation reference"),
+    kaithi_text: Optional[str] = Form(default=None, description="Kaithi text transcript"),
+    hindi_text: Optional[str] = Form(default=None, description="Hindi translation reference"),
     user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
     content_length: Optional[int] = Header(default=None, alias="Content-Length"),
 ) -> DatasetUploadResponse | JSONResponse:
-    logger.info("POST /api/datasets/upload user=%s file=%s", user.id, file.filename)
+    logger.info(
+        "POST /api/datasets/upload user=%s mode=%s file=%s hindi_file=%s",
+        user.id,
+        upload_mode,
+        file.filename if file else None,
+        hindi_file.filename if hindi_file else None,
+    )
     service = DatasetService(db)
     result = await service.upload_dataset(
         user_id=user.id,
         file=file,
+        hindi_file=hindi_file,
         language=language,
+        upload_mode=upload_mode,
         kaithi_text=kaithi_text,
         hindi_text=hindi_text,
         content_length=content_length,

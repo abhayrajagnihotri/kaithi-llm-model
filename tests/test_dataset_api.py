@@ -11,7 +11,7 @@ from tests.conftest import make_dataset, make_png_bytes
 def test_upload_endpoint_success(api_client):
     response = api_client.post(
         "/api/datasets/upload",
-        data={"language": "kaithi", "hindi_text": "नमस्ते"},
+        data={"language": "kaithi", "upload_mode": "separate", "hindi_text": "नमस्ते"},
         files={"file": ("sample.txt", io.BytesIO(b"Kaithi dataset line"), "text/plain")},
     )
 
@@ -26,7 +26,7 @@ def test_upload_endpoint_success(api_client):
 def test_upload_invalid_file(api_client):
     response = api_client.post(
         "/api/datasets/upload",
-        data={"hindi_text": "नमस्ते"},
+        data={"upload_mode": "separate", "hindi_text": "नमस्ते"},
         files={"file": ("bad.exe", io.BytesIO(b"bad"), "application/octet-stream")},
     )
 
@@ -81,16 +81,37 @@ def test_upload_requires_auth(dataset_app):
 def test_png_upload(api_client):
     response = api_client.post(
         "/api/datasets/upload",
-        data={"hindi_text": "हिंदी अनुवाद"},
+        data={"upload_mode": "separate", "hindi_text": "हिंदी अनुवाद"},
         files={"file": ("page.png", io.BytesIO(make_png_bytes()), "image/png")},
     )
     assert response.status_code == 201
 
 
-def test_upload_requires_hindi_text(api_client):
+def test_upload_requires_hindi_in_separate_mode(api_client):
     response = api_client.post(
         "/api/datasets/upload",
+        data={"upload_mode": "separate"},
         files={"file": ("sample.txt", io.BytesIO(b"Kaithi line"), "text/plain")},
     )
     assert response.status_code == 422
     assert "Hindi" in response.json()["error"]
+
+
+def test_combined_upload_success(api_client):
+    payload = b'{"kaithi_script":"sample","hindi":"\xe0\xa4\x85\xe0\xa4\x95"}\n'
+    response = api_client.post(
+        "/api/datasets/upload",
+        data={"upload_mode": "combined"},
+        files={"file": ("pairs.jsonl", io.BytesIO(payload), "application/x-ndjson")},
+    )
+    assert response.status_code == 201
+    assert response.json()["success"] is True
+
+
+def test_combined_upload_requires_file(api_client):
+    response = api_client.post(
+        "/api/datasets/upload",
+        data={"upload_mode": "combined"},
+    )
+    assert response.status_code == 422
+    assert "combined" in response.json()["error"].lower()

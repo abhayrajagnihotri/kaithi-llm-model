@@ -9,6 +9,6 @@ export const ALLOWED_IMAGE_TYPES = [
 
 export const ALLOWED_IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
 
-export const ALLOWED_TEXT_EXTENSIONS = [".txt", ".json"];
+export const ALLOWED_TEXT_EXTENSIONS = [".txt", ".json", ".jsonl"];
 
 export const DATASET_PAGE_SIZE = 8;
