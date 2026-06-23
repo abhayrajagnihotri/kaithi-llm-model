@@ -17,6 +17,17 @@ PUBLIC_IP="$(curl -sf --max-time 2 ifconfig.me 2>/dev/null || curl -sf --max-tim
 # Stop host-level Next.js if it was used before (avoid port 3000 conflict)
 systemctl stop kaithi-web.service 2>/dev/null || true
 
+uses_external_db() {
+  local url="${DATABASE_URL:-}"
+  if [ -z "$url" ] && [ -f .env ]; then
+    url="$(grep -E '^DATABASE_URL=' .env | head -1 | cut -d= -f2- | tr -d ' \"' || true)"
+  fi
+  case "$url" in
+    *aivencloud.com*|*aiven.io*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 wait_for_postgres() {
   for i in $(seq 1 30); do
     if $DC exec -T postgres pg_isready -U postgres -d kaithi_ai >/dev/null 2>&1; then
@@ -42,6 +53,10 @@ wait_for_container() {
 }
 
 users_table_exists() {
+  if uses_external_db; then
+    curl -sf http://127.0.0.1:3000/api/health/db >/dev/null 2>&1
+    return $?
+  fi
   $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc \
     "SELECT 1 FROM information_schema.tables WHERE table_name='users'" 2>/dev/null | grep -q 1
 }
@@ -81,14 +96,18 @@ if [ -d .git ]; then
   echo "  Git commit: $(git log -1 --oneline 2>/dev/null || echo 'unknown')"
 fi
 
-echo "→ Ensuring PostgreSQL credentials (fixes recurring login 500s)..."
+echo "→ Ensuring PostgreSQL credentials..."
 bash "$ROOT/scripts/ensure-postgres-credentials.sh"
 
 echo "→ Starting redis..."
 $DC up -d redis
 
-echo "→ Waiting for PostgreSQL..."
-wait_for_postgres || true
+if uses_external_db; then
+  echo "→ Using Aiven PostgreSQL (skipping local postgres wait)"
+else
+  echo "→ Waiting for PostgreSQL..."
+  wait_for_postgres || true
+fi
 
 echo "→ Running database bootstrap (db-init)..."
 if ! $DC run --rm --no-deps db-init; then
@@ -124,7 +143,7 @@ else
   echo "  WARNING: users table still missing after Prisma migrate"
 fi
 
-echo "→ Re-syncing PostgreSQL password before frontend boot..."
+echo "→ Re-syncing PostgreSQL credentials before frontend boot..."
 bash "$ROOT/scripts/ensure-postgres-credentials.sh"
 
 echo "→ Recreating frontend container..."

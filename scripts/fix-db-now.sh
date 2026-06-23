@@ -11,16 +11,25 @@ if docker compose version >/dev/null 2>&1; then
   DC="docker compose"
 fi
 
+uses_external_db() {
+  grep -qE '^DATABASE_URL=.*aivencloud\.com|^DATABASE_URL=.*aiven\.io' .env 2>/dev/null
+}
+
 echo "════════════════════════════════════════════════════════"
 echo "  Kaithi — fix PostgreSQL auth (login/signup/session 500s)"
 echo "════════════════════════════════════════════════════════"
 
 bash "$ROOT/scripts/ensure-postgres-credentials.sh"
 
-echo "→ Recreating postgres and app services with fresh env..."
-$DC up -d --force-recreate postgres
-bash "$ROOT/scripts/ensure-postgres-credentials.sh"
-$DC up -d --force-recreate api worker beat frontend
+if uses_external_db; then
+  echo "→ Recreating app services with DATABASE_URL from .env..."
+  $DC up -d --force-recreate api worker beat frontend
+else
+  echo "→ Recreating postgres and app services with fresh env..."
+  $DC --profile local-db up -d --force-recreate postgres
+  bash "$ROOT/scripts/ensure-postgres-credentials.sh"
+  $DC up -d --force-recreate api worker beat frontend
+fi
 
 echo "→ Waiting for services..."
 for i in $(seq 1 30); do

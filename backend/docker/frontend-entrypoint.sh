@@ -3,7 +3,7 @@ set -e
 
 if [ -z "${DATABASE_URL:-}" ]; then
   echo "ERROR: DATABASE_URL is not set — signup/login will fail."
-  echo "       docker-compose generates DATABASE_URL from POSTGRES_PASSWORD."
+  echo "       Set DATABASE_URL in .env (Aiven PostgreSQL service URI)."
   exit 1
 fi
 
@@ -16,20 +16,22 @@ fi
 case "$DATABASE_URL" in
   *"@localhost:"*|*"@127.0.0.1:"*)
     echo "ERROR: DATABASE_URL points at localhost inside the frontend container."
-    echo "       Remove DATABASE_URL from .env — compose sets postgres:5432 automatically."
+    echo "       Use your Aiven host (or postgres:5432 with --profile local-db)."
     exit 1
     ;;
 esac
 
-if command -v nc >/dev/null 2>&1; then
-  echo "→ Waiting for PostgreSQL at postgres:5432..."
-  for _ in $(seq 1 30); do
-    if nc -z postgres 5432 2>/dev/null; then
-      break
-    fi
-    sleep 1
-  done
-fi
+# Prisma expects schema=public; append without breaking existing query params.
+case "$DATABASE_URL" in
+  *schema=*)
+    ;;
+  *\?*)
+    export DATABASE_URL="${DATABASE_URL}&schema=public"
+    ;;
+  *)
+    export DATABASE_URL="${DATABASE_URL}?schema=public"
+    ;;
+esac
 
 echo "→ Verifying PostgreSQL credentials..."
 verified=false
@@ -38,7 +40,12 @@ for attempt in $(seq 1 30); do
 const { Client } = require("pg");
 
 (async () => {
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_URL.includes("sslmode=require")
+      ? { rejectUnauthorized: false }
+      : undefined,
+  });
   try {
     await client.connect();
     await client.end();
@@ -57,8 +64,8 @@ NODE
 done
 
 if [ "$verified" != "true" ]; then
-  echo "ERROR: DATABASE_URL password does not match PostgreSQL after 30 attempts."
-  echo "       On the VPS run: ./scripts/fix-db-now.sh"
+  echo "ERROR: Could not connect to PostgreSQL after 30 attempts."
+  echo "       Check DATABASE_URL in .env (Aiven password, sslmode=require)."
   exit 1
 fi
 

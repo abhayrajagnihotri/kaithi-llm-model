@@ -1,9 +1,9 @@
 # Non-secret defaults. Sensitive values (AUTH_SECRET, DO_SPACES_KEY, DO_SPACES_SECRET)
 # are loaded only via env_file: .env to avoid docker-compose mangling special characters (+, /).
 #
-# PostgreSQL: POSTGRES_PASSWORD in .env is the ONLY credential source.
-# Do NOT set DATABASE_URL in .env — compose generates it for every service below.
-x-db-url: &db-url postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai
+# PostgreSQL: set DATABASE_URL in .env (Aiven managed Postgres). Local postgres is optional
+# via profile local-db: docker compose --profile local-db up -d postgres
+x-db-url: &db-url ${DATABASE_URL:?set DATABASE_URL in .env — Aiven PostgreSQL service URI}
 x-common-env: &common-env
   DATABASE_URL: *db-url
   REDIS_URL: redis://redis:6379/0
@@ -36,6 +36,7 @@ x-common-env: &common-env
 
 services:
   postgres:
+    profiles: ["local-db"]
     image: postgres:16-alpine
     restart: unless-stopped
     entrypoint: ["/usr/local/bin/postgres-entrypoint-wrapper.sh"]
@@ -60,6 +61,7 @@ services:
   # Verifies TCP auth from the Docker network (same path Prisma uses).
   # Blocks app startup until credentials are confirmed end-to-end.
   db-password-sync:
+    profiles: ["local-db"]
     image: postgres:16-alpine
     restart: "no"
     depends_on:
@@ -99,8 +101,6 @@ services:
     environment:
       <<: *common-env
     depends_on:
-      db-password-sync:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
       db-init:
@@ -119,9 +119,6 @@ services:
       - .env
     environment:
       <<: *common-env
-    depends_on:
-      db-password-sync:
-        condition: service_completed_successfully
 
   migrate:
     build:
@@ -141,10 +138,8 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
-    depends_on:
-      db-password-sync:
-        condition: service_completed_successfully
+      DATABASE_URL: *db-url
+    depends_on: {}
 
   model-server:
     build:
@@ -168,8 +163,6 @@ services:
               count: all
               capabilities: [gpu]
     depends_on:
-      db-password-sync:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
       api:
@@ -187,8 +180,6 @@ services:
     environment:
       <<: *common-env
     depends_on:
-      db-password-sync:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
       api:
@@ -221,8 +212,6 @@ services:
               count: all
               capabilities: [gpu]
     depends_on:
-      db-password-sync:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
     volumes:
@@ -258,10 +247,7 @@ services:
       PORT: 3000
       AI_API_URL: http://api:8000
       <<: *common-env
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kaithi_ai?schema=public
     depends_on:
-      db-password-sync:
-        condition: service_completed_successfully
       db-init:
         condition: service_completed_successfully
       api:

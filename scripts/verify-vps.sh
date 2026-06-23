@@ -116,21 +116,23 @@ echo ""
 echo "--- Frontend database ---"
 FE_DB="$($DC exec -T frontend printenv DATABASE_URL 2>/dev/null | tr -d '\r' || true)"
 if [ -n "$FE_DB" ]; then
-  if echo "$FE_DB" | grep -qE '@postgres:5432/kaithi_ai'; then
+  if echo "$FE_DB" | grep -qE 'aivencloud\.com|aiven\.io'; then
+    pass "Frontend DATABASE_URL uses Aiven PostgreSQL"
+  elif echo "$FE_DB" | grep -qE '@postgres:5432/kaithi_ai'; then
     pass "Frontend DATABASE_URL uses Docker network host (postgres:5432)"
   elif echo "$FE_DB" | grep -qE '@localhost:5432|@127\.0\.0\.1:5432'; then
-    fail "Frontend DATABASE_URL uses localhost — remove DATABASE_URL from .env and recreate frontend"
+    fail "Frontend DATABASE_URL uses localhost — set Aiven DATABASE_URL in .env"
   else
-    warn "Frontend DATABASE_URL host unexpected: ${FE_DB}"
+    warn "Frontend DATABASE_URL host unexpected"
   fi
 else
   fail "Frontend DATABASE_URL is empty"
 fi
 
 if grep -qE '^DATABASE_URL=' .env 2>/dev/null; then
-  fail ".env still has DATABASE_URL — run ./scripts/ensure-postgres-credentials.sh (compose generates it)"
+  pass "DATABASE_URL set in .env"
 else
-  pass ".env does not override DATABASE_URL (POSTGRES_PASSWORD is source of truth)"
+  fail "DATABASE_URL missing in .env — set Aiven service URI"
 fi
 
 if $DC exec -T frontend node -e "
@@ -151,16 +153,30 @@ fi
 # 5. Database tables
 echo ""
 echo "--- Database ---"
-if $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc "SELECT 1 FROM information_schema.tables WHERE table_name='users'" 2>/dev/null | grep -q 1; then
-  pass "users table exists (signup ready)"
-else
-  fail "users table missing — check: docker-compose logs frontend"
-fi
+if container_running postgres 2>/dev/null; then
+  if $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc "SELECT 1 FROM information_schema.tables WHERE table_name='users'" 2>/dev/null | grep -q 1; then
+    pass "users table exists (signup ready)"
+  else
+    fail "users table missing — check: docker-compose logs frontend"
+  fi
 
-if $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc "SELECT 1 FROM information_schema.tables WHERE table_name='datasets'" 2>/dev/null | grep -q 1; then
-  pass "datasets table exists (upload ready)"
+  if $DC exec -T postgres psql -U postgres -d kaithi_ai -tAc "SELECT 1 FROM information_schema.tables WHERE table_name='datasets'" 2>/dev/null | grep -q 1; then
+    pass "datasets table exists (upload ready)"
+  else
+    warn "datasets table missing — run: $DC exec api alembic -c /app/alembic.ini upgrade head"
+  fi
 else
-  warn "datasets table missing — run: $DC exec api alembic -c /app/alembic.ini upgrade head"
+  if $DC exec -T frontend node -e "
+    fetch('http://127.0.0.1:3000/api/health/db')
+      .then((r) => r.json().then((b) => ({ ok: r.ok, b })))
+      .then(({ ok, b }) => process.exit(ok && b.ok ? 0 : 1))
+      .catch(() => process.exit(1));
+  " >/dev/null 2>&1; then
+    pass "users table reachable via Aiven (frontend DB health OK)"
+  else
+    fail "users table missing or DB unreachable — run db-init / migrations"
+  fi
+  warn "Using external PostgreSQL — run Alembic on API if datasets table is missing"
 fi
 
 # 6. HTTP endpoints
