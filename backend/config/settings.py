@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     # Upload limits
     max_upload_size_mb: int = Field(default=20, alias="MAX_UPLOAD_SIZE_MB")
 
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.max_upload_size_mb * 1024 * 1024
+
     # Dataset processing pipeline
     min_quality_score: int = Field(default=70, alias="MIN_QUALITY_SCORE")
 
