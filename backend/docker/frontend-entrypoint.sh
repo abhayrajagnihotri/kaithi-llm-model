@@ -39,13 +39,29 @@ for attempt in $(seq 1 30); do
   if node <<'NODE'
 const { Client } = require("pg");
 
+function pgClientConfig(connectionString) {
+  const useSsl =
+    connectionString.includes("aivencloud.com") ||
+    connectionString.includes("aiven.io") ||
+    /sslmode=require/i.test(connectionString);
+
+  if (!useSsl) {
+    return { connectionString };
+  }
+
+  const cleaned = connectionString
+    .replace(/([?&])sslmode=[^&]*/gi, "$1")
+    .replace(/\?&/, "?")
+    .replace(/[?&]$/, "");
+
+  return {
+    connectionString: cleaned,
+    ssl: { rejectUnauthorized: false },
+  };
+}
+
 (async () => {
-  const client = new Client({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_URL.includes("sslmode=require")
-      ? { rejectUnauthorized: false }
-      : undefined,
-  });
+  const client = new Client(pgClientConfig(process.env.DATABASE_URL));
   try {
     await client.connect();
     await client.end();
