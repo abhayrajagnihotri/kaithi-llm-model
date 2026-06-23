@@ -39,6 +39,7 @@ def list_versions(
 ) -> DatasetVersionListResponse:
     service = DatasetVersionService(db)
     versions = service.list_versions()
+    logger.info("Listed %d dataset versions", len(versions))
     return DatasetVersionListResponse(versions=[dataset_version_to_item(v) for v in versions])
 
 
@@ -49,6 +50,13 @@ def version_stats(
 ) -> DatasetVersionStatsResponse:
     service = DatasetVersionService(db)
     stats = service.get_statistics()
+    logger.info(
+        "Dataset version stats: total=%d ready=%d draft=%d avg_quality=%.2f",
+        stats["total_versions"],
+        stats["ready_versions"],
+        stats["draft_versions"],
+        stats["average_quality_score"],
+    )
     return DatasetVersionStatsResponse(
         total_versions=int(stats["total_versions"]),
         ready_versions=int(stats["ready_versions"]),
@@ -63,6 +71,7 @@ def create_version(
     admin: AuthUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> DatasetVersionCreateResponse:
+    logger.info("Creating dataset version name=%r version=%r admin=%s", payload.name, payload.version, admin.id)
     service = DatasetVersionService(db)
     try:
         version = service.create_version(
@@ -72,7 +81,9 @@ def create_version(
             created_by=admin.id,
         )
     except DatasetVersionError as exc:
+        logger.warning("Dataset version creation failed: %s", exc)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    logger.info("Dataset version created id=%s label=%s", version.id, version.version)
     return DatasetVersionCreateResponse(version=dataset_version_to_item(version))
 
 

@@ -134,3 +134,40 @@ def test_api_list_create_and_actions(admin_versions_client, db_session, temp_sto
 def test_api_requires_admin(user_versions_client, db_session, temp_storage_root):
     response = user_versions_client.get("/api/datasets/versions")
     assert response.status_code == 403
+
+
+def test_full_app_versions_route_not_shadowed_by_dataset_id(db_session, temp_storage_root, admin_token):
+    """Regression: GET /api/datasets/versions must not match /api/datasets/{dataset_id}."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend.api.datasets import router as datasets_router
+    from backend.api.dataset_versions import router as dataset_versions_router
+
+    def override_db():
+        yield db_session
+
+    app = FastAPI()
+    # Mirror production registration order: versions before datasets.
+    app.include_router(dataset_versions_router, prefix="/api")
+    app.include_router(datasets_router, prefix="/api")
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    client.cookies.set("kaithi_session", admin_token)
+
+    _seed_ready_datasets(db_session, temp_storage_root)
+
+    listing = client.get("/api/datasets/versions")
+    assert listing.status_code == 200, listing.text
+    body = listing.json()
+    assert "versions" in body
+    assert body.get("success") is True
+
+    # Reverse order would shadow this route and return dataset 404 semantics.
+    shadowed_app = FastAPI()
+    shadowed_app.include_router(datasets_router, prefix="/api")
+    shadowed_app.include_router(dataset_versions_router, prefix="/api")
+    shadowed_app.dependency_overrides[get_db] = override_db
+    shadowed = TestClient(shadowed_app)
+    shadowed.cookies.set("kaithi_session", admin_token)
+    bad = shadowed.get("/api/datasets/versions")
+    assert bad.status_code == 404

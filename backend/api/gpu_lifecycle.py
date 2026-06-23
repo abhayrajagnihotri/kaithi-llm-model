@@ -145,7 +145,7 @@ def list_gpus(
     db: Session = Depends(get_db),
 ) -> GpuListResponse:
     return GpuListResponse(
-        instances=_manager.list_instances(db, include_terminated=include_terminated)
+        instances=_manager.list_instances(db, include_terminated=include_terminated) or []
     )
 
 

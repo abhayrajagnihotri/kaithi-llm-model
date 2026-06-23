@@ -152,8 +152,10 @@ def create_app() -> FastAPI:
     application.include_router(cloud_gpu_router)
     application.include_router(evaluation_router, prefix="/api")
     application.include_router(admin_users_router, prefix="/api")
-    application.include_router(datasets_router, prefix="/api")
+    # Register version routes before /datasets/{dataset_id} to avoid shadowing
+    # GET /api/datasets/versions (dataset_id="versions" would match otherwise).
     application.include_router(dataset_versions_router, prefix="/api")
+    application.include_router(datasets_router, prefix="/api")
     application.include_router(training_router, prefix="/api")
     application.include_router(gpu_router, prefix="/api")
     application.include_router(translate_prod_router, prefix="/api")

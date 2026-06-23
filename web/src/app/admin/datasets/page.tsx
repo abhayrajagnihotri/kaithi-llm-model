@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Boxes, CheckCircle2, FileStack, Gauge, Plus, Trash2 } from "lucide-react";
+import { Boxes, CheckCircle2, FileStack, Gauge, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { AdminShell } from "@/components/layout/AdminShell";
@@ -23,6 +23,7 @@ import type {
   DatasetVersionStats,
   DatasetVersionStatus,
 } from "@/types/dataset-version";
+import type { ExportStatistics } from "@/types/export";
 
 const statusVariant: Record<DatasetVersionStatus, "approved" | "pending" | "secondary"> = {
   READY: "approved",
@@ -33,23 +34,62 @@ const statusVariant: Record<DatasetVersionStatus, "approved" | "pending" | "seco
 export default function AdminDatasetsPage() {
   const [versions, setVersions] = useState<DatasetVersion[]>([]);
   const [stats, setStats] = useState<DatasetVersionStats | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [uploadStats, setUploadStats] = useState<ExportStatistics | null>(null);
+  const [loadingVersions, setLoadingVersions] = useState(true);
+  const [loadingStats, setLoadingStats] = useState(true);
+  const [loadingUploads, setLoadingUploads] = useState(true);
+  const [versionsError, setVersionsError] = useState<string | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    return Promise.all([fetchDatasetVersions(), fetchDatasetVersionStats()])
-      .then(([versionList, versionStats]) => {
-        setVersions(versionList);
-        setStats(versionStats);
+  const loadVersions = useCallback(() => {
+    setLoadingVersions(true);
+    setVersionsError(null);
+    return fetchDatasetVersions()
+      .then(setVersions)
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : "Failed to load dataset versions.";
+        setVersionsError(message);
+        toast.error(message);
+      })
+      .finally(() => setLoadingVersions(false));
+  }, []);
+
+  const loadStats = useCallback(() => {
+    setLoadingStats(true);
+    setStatsError(null);
+    return fetchDatasetVersionStats()
+      .then(setStats)
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : "Failed to load statistics.";
+        setStatsError(message);
+        toast.error(message);
+      })
+      .finally(() => setLoadingStats(false));
+  }, []);
+
+  const loadUploadStats = useCallback(() => {
+    setLoadingUploads(true);
+    return fetch("/api/admin/export/stats", { credentials: "include" })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error("Failed to load training-ready upload count.");
+        }
+        const data = (await response.json()) as { stats: ExportStatistics };
+        setUploadStats(data.stats);
       })
       .catch((error) => {
-        toast.error(error instanceof Error ? error.message : "Failed to load datasets.");
+        toast.error(error instanceof Error ? error.message : "Failed to load upload stats.");
       })
-      .finally(() => setLoading(false));
+      .finally(() => setLoadingUploads(false));
   }, []);
+
+  const load = useCallback(() => {
+    return Promise.all([loadVersions(), loadStats(), loadUploadStats()]);
+  }, [loadVersions, loadStats, loadUploadStats]);
 
   useEffect(() => {
     void load();
@@ -104,7 +144,7 @@ export default function AdminDatasetsPage() {
     }
   };
 
-  if (loading) {
+  if (loadingVersions && loadingStats && loadingUploads) {
     return <LoadingSpinner fullScreen label="Loading datasets..." />;
   }
 
@@ -121,7 +161,31 @@ export default function AdminDatasetsPage() {
       description="Create versioned, training-ready datasets from approved uploads."
     >
       <div className="space-y-8">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {statsError ? (
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+            Could not load version statistics: {statsError}
+          </p>
+        ) : null}
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                Training-ready uploads
+              </CardTitle>
+              <Upload className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            </CardHeader>
+            <CardContent>
+              <p className="text-3xl font-bold tabular-nums text-sky-600 dark:text-sky-400">
+                {loadingUploads ? "…" : (uploadStats?.totalReady ?? 0)}
+              </p>
+              {!loadingUploads && uploadStats ? (
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {uploadStats.totalTextFiles} text · {uploadStats.totalImages} image
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
           {statCards.map(({ label, value, icon: Icon, color }) => (
             <Card key={label}>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -162,8 +226,17 @@ export default function AdminDatasetsPage() {
               A new version is built from all approved (training-ready) uploads and stored as
               train / validation / test splits in object storage. Existing versions are never
               overwritten.
+              {!loadingUploads && uploadStats?.totalReady === 0 ? (
+                <span className="mt-1 block text-amber-600 dark:text-amber-400">
+                  No training-ready uploads available yet. Users must upload and pass validation first.
+                </span>
+              ) : null}
             </p>
-            <Button onClick={handleCreate} loading={creating}>
+            <Button
+              onClick={handleCreate}
+              loading={creating}
+              disabled={!loadingUploads && (uploadStats?.totalReady ?? 0) === 0}
+            >
               <Plus className="h-4 w-4" />
               Create version
             </Button>
@@ -175,7 +248,15 @@ export default function AdminDatasetsPage() {
             <CardTitle>Dataset versions</CardTitle>
           </CardHeader>
           <CardContent>
-            {versions.length === 0 ? (
+            {loadingVersions ? (
+              <div className="flex justify-center py-8">
+                <LoadingSpinner label="Loading versions..." />
+              </div>
+            ) : versionsError ? (
+              <p className="py-8 text-center text-sm text-red-600 dark:text-red-400">
+                {versionsError}
+              </p>
+            ) : versions.length === 0 ? (
               <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 No dataset versions yet. Create one above once uploads are training-ready.
               </p>
@@ -186,10 +267,12 @@ export default function AdminDatasetsPage() {
                     <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-700 dark:text-slate-400">
                       <th className="px-3 py-2 font-medium">Name</th>
                       <th className="px-3 py-2 font-medium">Version</th>
+                      <th className="px-3 py-2 font-medium">Created</th>
                       <th className="px-3 py-2 font-medium">Status</th>
                       <th className="px-3 py-2 font-medium">Records</th>
                       <th className="px-3 py-2 font-medium">Quality</th>
                       <th className="px-3 py-2 font-medium">Splits (t/v/t)</th>
+                      <th className="px-3 py-2 font-medium">Storage path</th>
                       <th className="px-3 py-2 font-medium">Actions</th>
                     </tr>
                   </thead>
@@ -208,6 +291,9 @@ export default function AdminDatasetsPage() {
                           </Link>
                         </td>
                         <td className="px-3 py-3 font-mono text-xs">{version.version}</td>
+                        <td className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">
+                          {new Date(version.createdAt).toLocaleDateString()}
+                        </td>
                         <td className="px-3 py-3">
                           <Badge variant={statusVariant[version.status]}>{version.status}</Badge>
                         </td>
@@ -217,6 +303,9 @@ export default function AdminDatasetsPage() {
                         </td>
                         <td className="px-3 py-3 tabular-nums text-xs text-slate-500 dark:text-slate-400">
                           {version.trainCount}/{version.validationCount}/{version.testCount}
+                        </td>
+                        <td className="max-w-[12rem] truncate px-3 py-3 font-mono text-xs text-slate-500 dark:text-slate-400" title={version.storagePath}>
+                          {version.storagePath || "—"}
                         </td>
                         <td className="px-3 py-3">
                           <div className="flex gap-2">

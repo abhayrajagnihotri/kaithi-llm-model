@@ -17,8 +17,8 @@ async function parse<T>(response: Response): Promise<T> {
 
 export async function fetchCloudProviders(): Promise<CloudProvider[]> {
   const response = await fetch("/api/admin/cloud/providers", { credentials: "include" });
-  const data = await parse<{ providers: Record<string, unknown>[] }>(response);
-  return data.providers.map(mapProvider);
+  const data = await parse<{ providers?: Record<string, unknown>[] }>(response);
+  return (data.providers ?? []).map(mapProvider);
 }
 
 export async function saveCloudProviderCredentials(payload: {
@@ -36,8 +36,8 @@ export async function saveCloudProviderCredentials(payload: {
       configuration: payload.configuration,
     }),
   });
-  const data = await parse<{ providers: Record<string, unknown>[] }>(response);
-  return data.providers.map(mapProvider);
+  const data = await parse<{ providers?: Record<string, unknown>[] }>(response);
+  return (data.providers ?? []).map(mapProvider);
 }
 
 export async function fetchGpuCatalog(provider?: string): Promise<CloudGpuCatalogEntry[]> {
@@ -45,14 +45,14 @@ export async function fetchGpuCatalog(provider?: string): Promise<CloudGpuCatalo
     ? `/api/admin/cloud/gpu-catalog?provider=${encodeURIComponent(provider)}`
     : "/api/admin/cloud/gpu-catalog";
   const response = await fetch(url, { credentials: "include" });
-  const data = await parse<{ gpus: Record<string, unknown>[] }>(response);
-  return data.gpus.map(mapCatalogEntry);
+  const data = await parse<{ gpus?: Record<string, unknown>[] }>(response);
+  return (data.gpus ?? []).map(mapCatalogEntry);
 }
 
 export async function fetchGpuInstances(): Promise<GpuInstance[]> {
   const response = await fetch("/api/admin/cloud/instances", { credentials: "include" });
-  const data = await parse<{ instances: Record<string, unknown>[] }>(response);
-  return data.instances.map(mapInstance);
+  const data = await parse<{ instances?: Record<string, unknown>[] }>(response);
+  return (data.instances ?? []).map(mapInstance);
 }
 
 export async function estimateTrainingCost(

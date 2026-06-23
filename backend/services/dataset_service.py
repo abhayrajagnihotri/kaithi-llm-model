@@ -301,8 +301,10 @@ class DatasetService:
         storage = get_storage_service()
         pairs: list[dict] = []
         source_ids: list[str] = []
+        exportable = self.list_exportable_datasets()
+        logger.info("Collecting training pairs from %d exportable upload(s)", len(exportable))
 
-        for dataset in self.list_exportable_datasets():
+        for dataset in exportable:
             try:
                 raw = storage.download(dataset.file_path)
             except StorageError as exc:
@@ -329,6 +331,12 @@ class DatasetService:
             if contributed:
                 source_ids.append(dataset.id)
 
+        logger.info(
+            "Collected %d training pair(s) from %d/%d exportable upload(s)",
+            len(pairs),
+            len(source_ids),
+            len(exportable),
+        )
         return pairs, source_ids
 
     def aggregate_source_stats(self, source_ids: list[str]) -> dict[str, float | int]:

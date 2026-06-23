@@ -34,8 +34,8 @@ export async function listGpus(includeTerminated = false): Promise<GpuInstance[]
     `/api/gpu/list?include_terminated=${includeTerminated ? "true" : "false"}`,
     { credentials: "include" },
   );
-  const data = await parse<{ instances: Record<string, unknown>[] }>(response);
-  return data.instances.map(mapInstance);
+  const data = await parse<{ instances?: Record<string, unknown>[] }>(response);
+  return (data.instances ?? []).map(mapInstance);
 }
 
 export interface ProviderValidation {
@@ -57,8 +57,8 @@ export async function validateProvider(provider: string): Promise<ProviderValida
 
 export async function listGpuProviders(): Promise<GpuLifecycleProvider[]> {
   const response = await fetch("/api/gpu/providers", { credentials: "include" });
-  const data = await parse<{ providers: Record<string, unknown>[] }>(response);
-  return data.providers.map((p) => ({
+  const data = await parse<{ providers?: Record<string, unknown>[] }>(response);
+  return (data.providers ?? []).map((p) => ({
     provider: String(p.provider),
     configured: Boolean(p.configured),
   }));

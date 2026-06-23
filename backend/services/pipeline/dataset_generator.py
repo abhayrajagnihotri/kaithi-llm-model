@@ -94,13 +94,18 @@ def generate_dataset(
     folder = f"{FOLDER_PROCESSED_DATASETS}/{version}"
     paths: dict[str, str] = {}
     for name, split in (("train", train), ("validation", validation), ("test", test)):
-        _, path = storage.upload(
-            data=_to_jsonl(split),
-            filename=f"{name}.jsonl",
-            content_type="application/x-ndjson",
-            folder=folder,
-        )
-        paths[name] = path
+        try:
+            _, path = storage.upload(
+                data=_to_jsonl(split),
+                filename=f"{name}.jsonl",
+                content_type="application/x-ndjson",
+                folder=folder,
+            )
+            paths[name] = path
+            logger.info("Uploaded %s split (%d records) to %s", name, len(split), path)
+        except Exception as exc:
+            logger.error("Failed to upload %s split for version %s: %s", name, version, exc)
+            raise
 
     logger.info(
         "Generated dataset %s: train=%d val=%d test=%d",

@@ -1,18 +1,32 @@
-import { backendFetch } from "@/lib/api/backend-proxy";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+
+import { apiError, apiSuccess, handleApiError } from "@/lib/api/errors";
+import { backendFetchJson } from "@/lib/api/backend-proxy";
+import { requireAdmin } from "@/lib/auth/require-auth";
 
 export async function POST(request: NextRequest) {
   try {
+    await requireAdmin();
     const body = await request.json();
-    const data = await backendFetch("/admin/cloud/providers/credentials", {
+    const { response, data } = await backendFetchJson("/admin/cloud/providers/credentials", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    return NextResponse.json(data);
+
+    if (!response.ok || !data) {
+      return apiError(
+        String(data?.detail ?? data?.error ?? "Failed to save provider credentials."),
+        response.status,
+      );
+    }
+
+    return apiSuccess({
+      ...data,
+      success: true,
+      providers: Array.isArray(data.providers) ? data.providers : [],
+    });
   } catch (error) {
-    return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : "Failed." },
-      { status: 500 },
-    );
+    return handleApiError(error);
   }
 }

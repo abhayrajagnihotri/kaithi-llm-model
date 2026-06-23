@@ -14,7 +14,11 @@ export async function GET(request: Request) {
     if (!response.ok) {
       return apiError(data.detail ?? data.error ?? "Failed to list GPUs.", response.status);
     }
-    return apiSuccess(data);
+    return apiSuccess({
+      ...data,
+      success: true,
+      instances: Array.isArray(data.instances) ? data.instances : [],
+    });
   } catch (error) {
     return handleApiError(error);
   }

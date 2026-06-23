@@ -51,7 +51,12 @@ function statusVariant(status: string): "default" | "approved" | "rejected" | "s
 }
 
 export default function AdminGpuPage() {
-  const [loading, setLoading] = useState(true);
+  const [loadingProviders, setLoadingProviders] = useState(true);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [loadingInstances, setLoadingInstances] = useState(true);
+  const [providersError, setProvidersError] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [instancesError, setInstancesError] = useState<string | null>(null);
   const [cloudProviders, setCloudProviders] = useState<CloudProvider[]>([]);
   const [gpuCatalog, setGpuCatalog] = useState<CloudGpuCatalogEntry[]>([]);
   const [instances, setInstances] = useState<GpuInstance[]>([]);
@@ -68,33 +73,55 @@ export default function AdminGpuPage() {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const refreshInstances = useCallback(async () => {
+    setLoadingInstances(true);
+    setInstancesError(null);
     try {
       setInstances(await listGpus(false));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to refresh GPUs.");
+      const message = error instanceof Error ? error.message : "Failed to refresh GPUs.";
+      setInstancesError(message);
+      toast.error(message);
+    } finally {
+      setLoadingInstances(false);
     }
   }, []);
 
-  const load = useCallback(async () => {
+  const loadProviders = useCallback(async () => {
+    setLoadingProviders(true);
+    setProvidersError(null);
     try {
-      const [providers, catalog, pool] = await Promise.all([
-        fetchCloudProviders(),
-        fetchGpuCatalog(),
-        listGpus(false),
-      ]);
+      const providers = await fetchCloudProviders();
       setCloudProviders(providers);
-      setGpuCatalog(catalog);
-      setInstances(pool);
       const firstConfigured = providers.find(
         (p) => p.configured && p.providerName !== "local",
       );
       if (firstConfigured) setProvider(firstConfigured.providerName);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to load GPU dashboard.");
+      const message = error instanceof Error ? error.message : "Failed to load cloud providers.";
+      setProvidersError(message);
+      toast.error(message);
     } finally {
-      setLoading(false);
+      setLoadingProviders(false);
     }
   }, []);
+
+  const loadCatalog = useCallback(async () => {
+    setLoadingCatalog(true);
+    setCatalogError(null);
+    try {
+      setGpuCatalog(await fetchGpuCatalog());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to load GPU catalog.";
+      setCatalogError(message);
+      toast.error(message);
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    await Promise.all([loadProviders(), loadCatalog(), refreshInstances()]);
+  }, [loadProviders, loadCatalog, refreshInstances]);
 
   useEffect(() => {
     void load();
@@ -205,7 +232,9 @@ export default function AdminGpuPage() {
     }
   };
 
-  if (loading) {
+  const initialLoading = loadingProviders && loadingCatalog && loadingInstances;
+
+  if (initialLoading) {
     return <LoadingSpinner fullScreen label="Loading GPU dashboard..." />;
   }
 
@@ -224,6 +253,18 @@ export default function AdminGpuPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {providersError ? (
+              <p className="rounded-md border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                {providersError}
+              </p>
+            ) : null}
+            {loadingProviders ? (
+              <LoadingSpinner label="Loading providers..." />
+            ) : cloudProviders.length === 0 ? (
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                No cloud providers configured yet. Add credentials below to get started.
+              </p>
+            ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {cloudProviders.map((item) => (
                 <div
@@ -250,6 +291,7 @@ export default function AdminGpuPage() {
                 </div>
               ))}
             </div>
+            )}
             <CloudProviderCredentialsForm
               cloudProviders={cloudProviders}
               onSaved={async () => {
@@ -348,8 +390,15 @@ export default function AdminGpuPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {instances.length === 0 ? (
-              <p className="text-sm text-slate-500">
+            {instancesError ? (
+              <p className="mb-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                {instancesError}
+              </p>
+            ) : null}
+            {loadingInstances ? (
+              <LoadingSpinner label="Loading GPU pool..." />
+            ) : instances.length === 0 ? (
+              <p className="text-sm text-slate-500 dark:text-slate-400">
                 No GPUs yet. Configure a provider and spawn a GPU above.
               </p>
             ) : (
@@ -470,6 +519,18 @@ export default function AdminGpuPage() {
             <CardTitle>GPU Catalog &amp; Pricing</CardTitle>
           </CardHeader>
           <CardContent>
+            {catalogError ? (
+              <p className="mb-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                {catalogError}
+              </p>
+            ) : null}
+            {loadingCatalog ? (
+              <LoadingSpinner label="Loading GPU catalog..." />
+            ) : gpuCatalog.length === 0 ? (
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                No GPU types in the catalog yet. Configure a cloud provider to seed available GPUs.
+              </p>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -496,6 +557,7 @@ export default function AdminGpuPage() {
                 </tbody>
               </table>
             </div>
+            )}
           </CardContent>
         </Card>
       </div>

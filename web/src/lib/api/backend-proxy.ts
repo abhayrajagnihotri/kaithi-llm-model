@@ -30,3 +30,13 @@ export async function backendFetch(
     cache: "no-store",
   });
 }
+
+/** Parse a backend response body — never pass a raw `Response` to `NextResponse.json`. */
+export async function backendFetchJson(
+  path: string,
+  init: RequestInit = {},
+): Promise<{ response: Response; data: Record<string, unknown> | null }> {
+  const response = await backendFetch(path, init);
+  const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  return { response, data };
+}

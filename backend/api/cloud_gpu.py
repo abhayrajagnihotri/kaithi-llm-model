@@ -51,7 +51,8 @@ def list_cloud_providers(
     db: Session = Depends(get_db),
 ) -> CloudProviderListResponse:
     service = CloudProviderService()
-    return CloudProviderListResponse(providers=service.list_providers(db))
+    providers = service.list_providers(db) or []
+    return CloudProviderListResponse(providers=providers)
 
 
 @router.post("/providers/credentials", response_model=CloudProviderListResponse)
@@ -80,7 +81,7 @@ def configure_provider_credentials(
         resource_id=payload.provider_name,
         ip_address=request.client.host if request.client else None,
     )
-    return CloudProviderListResponse(providers=service.list_providers(db))
+    return CloudProviderListResponse(providers=service.list_providers(db) or [])
 
 
 @router.get("/gpu-catalog", response_model=GpuCatalogResponse)
@@ -90,7 +91,8 @@ def list_gpu_catalog(
     db: Session = Depends(get_db),
 ) -> GpuCatalogResponse:
     service = CloudProviderService()
-    return GpuCatalogResponse(gpus=service.list_gpu_catalog(db, provider_name=provider))
+    gpus = service.list_gpu_catalog(db, provider_name=provider) or []
+    return GpuCatalogResponse(gpus=gpus)
 
 
 @router.get("/instances", response_model=GpuInstancesResponse)
@@ -99,7 +101,8 @@ def list_gpu_instances(
     db: Session = Depends(get_db),
 ) -> GpuInstancesResponse:
     service = CloudProviderService()
-    return GpuInstancesResponse(instances=service.list_active_instances(db))
+    instances = service.list_active_instances(db) or []
+    return GpuInstancesResponse(instances=instances)
 
 
 @router.get("/estimate-cost", response_model=CostEstimateResponse)

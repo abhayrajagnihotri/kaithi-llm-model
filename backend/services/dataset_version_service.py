@@ -52,11 +52,37 @@ class DatasetVersionService:
         if self._get_by_label(label) is not None:
             raise DatasetVersionError(f"Dataset version '{label}' already exists.")
 
+        exportable = self._datasets.list_exportable_datasets()
+        logger.info(
+            "Building dataset version %s from %d training-ready upload(s)",
+            label,
+            len(exportable),
+        )
+
         pairs, source_ids = self._datasets.collect_approved_pairs()
         if not pairs:
+            logger.warning(
+                "No training pairs found among %d READY_FOR_TRAINING upload(s)",
+                len(exportable),
+            )
             raise DatasetVersionError("No approved training pairs available to build a version.")
 
-        generated = generate_dataset(pairs, version=label, storage=get_storage_service())
+        logger.info(
+            "Collected %d training pair(s) from %d upload(s) for version %s",
+            len(pairs),
+            len(source_ids),
+            label,
+        )
+
+        try:
+            generated = generate_dataset(pairs, version=label, storage=get_storage_service())
+        except StorageError as exc:
+            logger.error("S3 upload failed for dataset version %s: %s", label, exc)
+            raise DatasetVersionError(f"Failed to upload dataset splits: {exc}") from exc
+        except ValueError as exc:
+            logger.error("Dataset generation failed for version %s: %s", label, exc)
+            raise DatasetVersionError(str(exc)) from exc
+
         stats = self._datasets.aggregate_source_stats(source_ids)
 
         record = DatasetVersion(
@@ -82,9 +108,22 @@ class DatasetVersionService:
             created_by=created_by,
         )
         self._db.add(record)
-        self._db.commit()
+        try:
+            self._db.commit()
+        except Exception as exc:
+            self._db.rollback()
+            logger.error("Database commit failed for dataset version %s: %s", label, exc)
+            raise DatasetVersionError("Failed to save dataset version.") from exc
         self._db.refresh(record)
-        logger.info("Created dataset version %s (%d pairs)", label, len(pairs))
+        logger.info(
+            "Created dataset version %s (pairs=%d train=%d val=%d test=%d storage=%s)",
+            label,
+            len(pairs),
+            generated.train_count,
+            generated.validation_count,
+            generated.test_count,
+            record.storage_path,
+        )
         return record
 
     # -------------------------------------------------------------------- read

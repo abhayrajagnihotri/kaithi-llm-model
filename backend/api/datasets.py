@@ -219,6 +219,9 @@ def admin_generate_training_dataset(
     )
 
 
+_RESERVED_DATASET_IDS = frozenset({"versions", "statistics", "upload"})
+
+
 @router.get(
     "/{dataset_id}",
     response_model=DatasetDetailResponse,
@@ -229,6 +232,8 @@ def get_dataset(
     user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DatasetDetailResponse:
+    if dataset_id in _RESERVED_DATASET_IDS or dataset_id.startswith("admin"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found.")
     service = DatasetService(db)
     dataset = service.get_dataset(dataset_id, user.id)
     if dataset is None:

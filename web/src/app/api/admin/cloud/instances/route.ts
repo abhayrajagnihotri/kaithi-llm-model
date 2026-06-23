@@ -1,14 +1,25 @@
-import { backendFetch } from "@/lib/api/backend-proxy";
-import { NextResponse } from "next/server";
+import { apiError, apiSuccess, handleApiError } from "@/lib/api/errors";
+import { backendFetchJson } from "@/lib/api/backend-proxy";
+import { requireAdmin } from "@/lib/auth/require-auth";
 
 export async function GET() {
   try {
-    const data = await backendFetch("/admin/cloud/instances");
-    return NextResponse.json(data);
+    await requireAdmin();
+    const { response, data } = await backendFetchJson("/admin/cloud/instances");
+
+    if (!response.ok || !data) {
+      return apiError(
+        String(data?.detail ?? data?.error ?? "Failed to load GPU instances."),
+        response.status,
+      );
+    }
+
+    return apiSuccess({
+      ...data,
+      success: true,
+      instances: Array.isArray(data.instances) ? data.instances : [],
+    });
   } catch (error) {
-    return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : "Failed." },
-      { status: 500 },
-    );
+    return handleApiError(error);
   }
 }
