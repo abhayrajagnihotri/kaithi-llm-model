@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from backend.config.training import FineTuneConfig
+from backend.utils.huggingface_auth import hf_pretrained_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +164,12 @@ class LoRATrainer:
         out_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            tokenizer = AutoTokenizer.from_pretrained(config.base_model, trust_remote_code=True)
+            auth = hf_pretrained_kwargs()
+            tokenizer = AutoTokenizer.from_pretrained(
+                config.base_model,
+                trust_remote_code=True,
+                **auth,
+            )
             if tokenizer.pad_token is None:
                 tokenizer.pad_token = tokenizer.eos_token
 
@@ -187,7 +193,11 @@ class LoRATrainer:
                 load_kwargs["torch_dtype"] = torch.float16
                 load_kwargs["device_map"] = "auto"
 
-            model = AutoModelForCausalLM.from_pretrained(config.base_model, **load_kwargs)
+            model = AutoModelForCausalLM.from_pretrained(
+                config.base_model,
+                **load_kwargs,
+                **auth,
+            )
             if config.use_qlora:
                 model = prepare_model_for_kbit_training(model)
 

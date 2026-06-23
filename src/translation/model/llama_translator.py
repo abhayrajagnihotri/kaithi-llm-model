@@ -31,6 +31,8 @@ from typing import Any
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from backend.utils.huggingface_auth import hf_pretrained_kwargs
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL_NAME: str = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
@@ -199,7 +201,10 @@ class LlamaTranslator:
         logger.debug("Loading tokenizer from '%s'", tokenizer_source)
 
         try:
-            self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_source)
+            self._tokenizer = AutoTokenizer.from_pretrained(
+                tokenizer_source,
+                **hf_pretrained_kwargs(),
+            )
         except Exception as exc:
             raise RuntimeError(
                 f"Failed to load tokenizer from '{tokenizer_source}': {exc}"
@@ -246,6 +251,7 @@ class LlamaTranslator:
             self._model = AutoModelForCausalLM.from_pretrained(
                 model_name,
                 **load_kwargs,
+                **hf_pretrained_kwargs(),
             )
         except Exception as exc:
             raise RuntimeError(

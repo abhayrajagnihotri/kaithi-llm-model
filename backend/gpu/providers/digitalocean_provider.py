@@ -94,7 +94,7 @@ class DigitalOceanGpuProvider(GpuProvider):
             "user_data": prov.build_user_data(
                 provider=self.provider_name,
                 worker_image=worker_image,
-                extra_env={"GPU_PURPOSE": request.purpose.value},
+                extra_env=prov.worker_bootstrap_env(purpose=request.purpose.value),
                 use_cloud_config=True,
             ),
         }

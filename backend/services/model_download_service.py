@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -98,7 +97,7 @@ class ModelDownloadService:
         db.commit()
 
         try:
-            token = settings.huggingface_token or os.environ.get("HF_TOKEN")
+            token = settings.resolved_huggingface_token or None
             from huggingface_hub import snapshot_download
 
             snapshot_download(

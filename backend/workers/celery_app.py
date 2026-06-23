@@ -10,8 +10,10 @@ from __future__ import annotations
 from celery import Celery
 
 from backend.config.settings import get_settings
+from backend.utils.huggingface_auth import configure_huggingface_auth
 
 settings = get_settings()
+configure_huggingface_auth()
 
 celery_app = Celery(
     "kaithi_worker",

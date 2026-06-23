@@ -18,6 +18,7 @@ import textwrap
 from pathlib import Path
 
 from backend.gpu.domain import GpuHardware, GpuMetrics, GpuProviderError
+from backend.utils.huggingface_auth import huggingface_env_vars
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,13 @@ _NVIDIA_SMI_METRICS = (
     "nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,"
     "temperature.gpu,power.draw --format=csv,noheader,nounits"
 )
+
+
+def worker_bootstrap_env(*, purpose: str) -> dict[str, str]:
+    """Default env vars injected into cloud GPU worker startup scripts."""
+    env = {"GPU_PURPOSE": purpose, "TRAINING_SIMULATION": "false"}
+    env.update(huggingface_env_vars())
+    return env
 
 
 # --------------------------------------------------------------------------

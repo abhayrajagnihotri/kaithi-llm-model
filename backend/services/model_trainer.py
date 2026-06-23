@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from backend.config.training import get_training_config
+from backend.utils.huggingface_auth import hf_pretrained_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -108,12 +109,18 @@ class HuggingFaceLlamaTrainer(ModelTrainer):
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=True)
+            auth = hf_pretrained_kwargs()
+            tokenizer = AutoTokenizer.from_pretrained(
+                model_name,
+                trust_remote_code=True,
+                **auth,
+            )
             model = AutoModelForCausalLM.from_pretrained(
                 model_name,
                 torch_dtype=torch.float16,
                 device_map="auto",
                 trust_remote_code=True,
+                **auth,
             )
 
             texts = [

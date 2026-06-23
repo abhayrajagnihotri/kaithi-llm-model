@@ -153,6 +153,21 @@ class Settings(BaseSettings):
     huggingface_token: str = Field(default="", alias="HUGGINGFACE_TOKEN")
     credential_encryption_key: str = Field(default="", alias="CREDENTIAL_ENCRYPTION_KEY")
 
+    @property
+    def resolved_huggingface_token(self) -> str:
+        """Non-empty Hugging Face token from settings or standard HF env vars."""
+        import os
+
+        for candidate in (
+            self.huggingface_token,
+            os.environ.get("HUGGINGFACE_TOKEN"),
+            os.environ.get("HF_TOKEN"),
+            os.environ.get("HUGGINGFACE_HUB_TOKEN"),
+        ):
+            if candidate and str(candidate).strip():
+                return str(candidate).strip()
+        return ""
+
     # Rate limiting
     rate_limit_enabled: bool = Field(default=True, alias="RATE_LIMIT_ENABLED")
     rate_limit_requests: int = Field(default=120, alias="RATE_LIMIT_REQUESTS")
@@ -284,6 +299,7 @@ class Settings(BaseSettings):
         "do_spaces_cdn_base_url",
         "spaces_key",
         "spaces_secret",
+        "huggingface_token",
         mode="before",
     )
     @classmethod

@@ -64,6 +64,9 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     logger.info("Kaithi production platform starting up.")
+    from backend.utils.huggingface_auth import configure_huggingface_auth
+
+    configure_huggingface_auth()
     settings = get_settings()
 
     db = SessionLocal()
