@@ -26,6 +26,7 @@ class CombinedParseResult:
     records: tuple[dict, ...]
     error: str | None = None
     extraction_method: str | None = None
+    pdf_metadata: dict | None = None
 
 
 def parse_combined_upload(data: bytes, filename: str) -> CombinedParseResult:
@@ -34,19 +35,36 @@ def parse_combined_upload(data: bytes, filename: str) -> CombinedParseResult:
 
     if ext == ".pdf":
         try:
-            from backend.services.pdf_extraction import extract_pdf_content
+            from backend.services.pdf_extraction import extract_pdf_for_dataset
 
-            text, extraction_method = extract_pdf_content(data)
+            extracted = extract_pdf_for_dataset(data)
+            text = extracted.text
+            extraction_method = extracted.method
+            pdf_metadata = extracted.to_metadata()
+            pdf_metadata["processing_stage"] = "VALIDATING"
         except Exception as exc:
             logger.exception("PDF extraction failed for %s", filename)
             return CombinedParseResult((), f"Failed to extract text from PDF: {exc}")
+
         if not text.strip():
             return CombinedParseResult(
                 (),
-                "PDF does not contain extractable Kaithi and Hindi data.",
+                "No text detected. OCR processing required.",
                 extraction_method,
+                pdf_metadata,
             )
-        records = _parse_txt_content(text)
+
+        records = _parse_pdf_content(text)
+        pdf_error = _validate_pdf_records(records, extraction_method=extraction_method)
+        if pdf_error:
+            return CombinedParseResult((), pdf_error, extraction_method, pdf_metadata)
+        pdf_metadata = {
+            **pdf_metadata,
+            "processing_stage": "GENERATING_DATASET",
+            "extracted_pairs_count": len(records),
+            "extracted_text": text,
+        }
+        return CombinedParseResult(tuple(records), None, extraction_method, pdf_metadata)
     elif ext == ".jsonl":
         records = _parse_jsonl(data)
     elif ext == ".json":
@@ -100,6 +118,69 @@ def _parse_json(data: bytes) -> list[dict]:
     if isinstance(parsed, dict):
         return [dict(parsed)]
     return []
+
+
+def _parse_pdf_content(text: str) -> list[dict]:
+    for parser in (
+        _parse_labeled_blocks,
+        _parse_delimited_lines,
+        _parse_vertical_page_pairs,
+        _parse_line_pairs,
+    ):
+        records = parser(text)
+        if records:
+            return records
+    return []
+
+
+def _parse_vertical_page_pairs(text: str) -> list[dict]:
+    """Parse book-style pages: Kaithi block followed by Hindi block within each page."""
+    records: list[dict] = []
+    pages = [chunk.strip() for chunk in text.split("\n\n") if chunk.strip()]
+    for page in pages:
+        lines = [line.strip() for line in page.splitlines() if line.strip()]
+        if len(lines) < 2:
+            continue
+
+        kaithi_lines: list[str] = []
+        hindi_lines: list[str] = []
+        phase = "kaithi"
+        for line in lines:
+            script = dominant_script(line)
+            if script == "kaithi":
+                if phase == "hindi" and hindi_lines:
+                    pair = _pair_from_parts(" ".join(kaithi_lines), " ".join(hindi_lines))
+                    if pair:
+                        records.append(pair)
+                    kaithi_lines = [line]
+                    hindi_lines = []
+                    phase = "kaithi"
+                    continue
+                phase = "kaithi"
+                kaithi_lines.append(line)
+            elif script == "hindi":
+                phase = "hindi"
+                hindi_lines.append(line)
+            elif script == "mixed":
+                pair = _split_mixed_line(line)
+                if pair:
+                    records.append(pair)
+
+        if kaithi_lines and hindi_lines:
+            pair = _pair_from_parts(" ".join(kaithi_lines), " ".join(hindi_lines))
+            if pair:
+                records.append(pair)
+    return records
+
+
+def _validate_pdf_records(records: list[dict], *, extraction_method: str | None) -> str | None:
+    error = _validate_combined_records(records)
+    if error and extraction_method == "ocr":
+        if "valid Kaithi" in error or "Kaithi and Hindi" in error:
+            return "OCR completed but no Kaithi-Hindi pairs found."
+    if error and not records:
+        return "No text detected. OCR processing required."
+    return error
 
 
 def _parse_txt_content(text: str) -> list[dict]:

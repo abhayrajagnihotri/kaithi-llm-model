@@ -23,6 +23,9 @@ FOLDER_PROCESSED = _paths.folder_processed
 FOLDER_TRAINING_READY = _paths.folder_training_ready
 FOLDER_FAILED = _paths.folder_failed
 FOLDER_PROCESSED_DATASETS = _paths.folder_processed_datasets
+FOLDER_PROCESSED_OCR = _paths.folder_processed_ocr
+FOLDER_PROCESSED_JSON = _paths.folder_processed_json
+FOLDER_PROCESSED_JSONL = _paths.folder_processed_jsonl
 FOLDER_MODELS = _paths.folder_models
 TRAINING_DATA_FILENAME = "training_data.jsonl"
 

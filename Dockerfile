@@ -4,6 +4,7 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential libpq-dev \
+    tesseract-ocr tesseract-ocr-hin tesseract-ocr-deva \
     && rm -rf /var/lib/apt/lists/*
 
 # Platform deps first (cached layer), then CPU-only PyTorch, then ML libs.

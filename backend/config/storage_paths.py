@@ -31,6 +31,18 @@ class StoragePathSettings(BaseSettings):
         default="kaithi-datasets/processed/datasets",
         alias="STORAGE_FOLDER_PROCESSED_DATASETS",
     )
+    folder_processed_ocr: str = Field(
+        default="kaithi-datasets/processed/ocr",
+        alias="STORAGE_FOLDER_PROCESSED_OCR",
+    )
+    folder_processed_json: str = Field(
+        default="kaithi-datasets/processed/json",
+        alias="STORAGE_FOLDER_PROCESSED_JSON",
+    )
+    folder_processed_jsonl: str = Field(
+        default="kaithi-datasets/processed/jsonl",
+        alias="STORAGE_FOLDER_PROCESSED_JSONL",
+    )
     folder_models: str = Field(default="kaithi-models", alias="STORAGE_FOLDER_MODELS")
     folder_base_models: str = Field(
         default="kaithi-models/base_models", alias="STORAGE_FOLDER_BASE_MODELS"

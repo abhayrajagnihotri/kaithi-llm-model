@@ -421,7 +421,7 @@ export default function UploadPage() {
                 onChange={handleCombinedFileChange}
                 onError={(message) => toast.error(message)}
                 label="Combined Kaithi + Hindi file"
-                description="JSON/JSONL: structured pairs. TXT: line or labeled pairs. PDF: text extraction with OCR fallback."
+                description="JSON/JSONL: structured pairs. TXT: line or labeled pairs. PDF: text layer + OCR for scanned books."
               />
               {fieldErrors.combinedFile ? (
                 <p className="text-sm text-red-600 dark:text-red-400">

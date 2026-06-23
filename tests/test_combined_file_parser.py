@@ -59,14 +59,74 @@ def test_rejects_txt_without_kaithi():
     assert "Kaithi" in result.error
 
 
+def test_pdf_missing_both_scripts(monkeypatch):
+    monkeypatch.setattr(
+        "backend.services.pdf_extraction.extract_pdf_for_dataset",
+        lambda _data: type(
+            "R",
+            (),
+            {
+                "text": "hello world",
+                "method": "text",
+                "to_metadata": lambda self: {"pdf_type": "scanned", "ocr_status": "skipped"},
+            },
+        )(),
+    )
+    result = parse_combined_upload(b"%PDF-1.4 fake", "empty.pdf")
+    assert result.error is not None
+    assert "Kaithi" in result.error or "OCR" in result.error
+
+
+def test_pdf_ocr_no_pairs_message(monkeypatch):
+    monkeypatch.setattr(
+        "backend.services.pdf_extraction.extract_pdf_for_dataset",
+        lambda _data: type(
+            "R",
+            (),
+            {
+                "text": "hello world",
+                "method": "ocr",
+                "to_metadata": lambda self: {"pdf_type": "scanned", "ocr_status": "completed"},
+            },
+        )(),
+    )
+    result = parse_combined_upload(b"%PDF-1.4 fake", "scan.pdf")
+    assert result.error == "OCR completed but no Kaithi-Hindi pairs found."
+
+
+def test_pdf_empty_text_requires_ocr(monkeypatch):
+    monkeypatch.setattr(
+        "backend.services.pdf_extraction.extract_pdf_for_dataset",
+        lambda _data: type(
+            "R",
+            (),
+            {
+                "text": "",
+                "method": "ocr",
+                "to_metadata": lambda self: {"pdf_type": "scanned", "ocr_status": "failed"},
+            },
+        )(),
+    )
+    result = parse_combined_upload(b"%PDF-1.4 fake", "blank.pdf")
+    assert result.error == "No text detected. OCR processing required."
+
+
 def test_parse_pdf_with_text_layer(monkeypatch):
     text = f"Kaithi: {KAITHI}\nHindi: {HINDI}\n"
 
     def fake_extract(_data: bytes):
-        return text, "text"
+        return type(
+            "R",
+            (),
+            {
+                "text": text,
+                "method": "text",
+                "to_metadata": lambda self: {"pdf_type": "text", "ocr_status": "skipped"},
+            },
+        )()
 
     monkeypatch.setattr(
-        "backend.services.pdf_extraction.extract_pdf_content",
+        "backend.services.pdf_extraction.extract_pdf_for_dataset",
         fake_extract,
     )
 
@@ -74,29 +134,32 @@ def test_parse_pdf_with_text_layer(monkeypatch):
     assert result.error is None
     assert result.extraction_method == "text"
     assert len(result.records) == 1
+    assert result.pdf_metadata is not None
 
 
 def test_parse_pdf_with_ocr_fallback(monkeypatch):
     text = f"{KAITHI}\n{HINDI}\n"
 
     def fake_extract(_data: bytes):
-        return text, "ocr"
+        return type(
+            "R",
+            (),
+            {
+                "text": text,
+                "method": "ocr",
+                "to_metadata": lambda self: {
+                    "pdf_type": "scanned",
+                    "ocr_status": "completed",
+                    "ocr_confidence_avg": 0.9,
+                },
+            },
+        )()
 
     monkeypatch.setattr(
-        "backend.services.pdf_extraction.extract_pdf_content",
+        "backend.services.pdf_extraction.extract_pdf_for_dataset",
         fake_extract,
     )
 
     result = parse_combined_upload(b"%PDF-1.4 fake", "scan.pdf")
     assert result.error is None
     assert result.extraction_method == "ocr"
-
-
-def test_pdf_missing_both_scripts(monkeypatch):
-    monkeypatch.setattr(
-        "backend.services.pdf_extraction.extract_pdf_content",
-        lambda _data: ("hello world", "text"),
-    )
-    result = parse_combined_upload(b"%PDF-1.4 fake", "empty.pdf")
-    assert result.error is not None
-    assert "Kaithi" in result.error or "Hindi" in result.error

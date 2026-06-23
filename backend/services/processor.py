@@ -25,6 +25,7 @@ from backend.models.dataset import (
     ValidationStatus,
 )
 from backend.services.combined_file_parser import parse_combined_upload
+from backend.services.pdf_artifacts import upload_pdf_artifacts
 from backend.services.pipeline import pair_signature, run_pipeline
 from backend.services.storage import (
     FOLDER_FAILED,
@@ -68,17 +69,35 @@ class DatasetProcessor:
             return self._failure(validation_score, f"Failed to read stored file: {exc}")
 
         metadata = self._read_upload_metadata(dataset)
+        pdf_metadata: dict | None = None
         if metadata.get("upload_mode") == "combined":
+            metadata = {**metadata, "processing_stage": "ANALYZING_PDF"}
+            db.commit()
             parsed = parse_combined_upload(raw_bytes, dataset.file_name)
             if parsed.error:
                 return self._failure(validation_score, parsed.error)
             raw_records = list(parsed.records)
             if parsed.extraction_method:
                 metadata = {**metadata, "pdf_extraction_method": parsed.extraction_method}
+            if parsed.pdf_metadata:
+                pdf_metadata = parsed.pdf_metadata
+                metadata = {**metadata, **parsed.pdf_metadata}
         else:
             raw_records = self._extract_raw_records(raw_bytes, dataset, metadata)
         if not raw_records:
             return self._failure(validation_score, "No records found in uploaded file.")
+
+        if pdf_metadata is not None:
+            try:
+                raw_ocr_text = str(pdf_metadata.get("extracted_text") or "")
+                artifact_meta = upload_pdf_artifacts(
+                    dataset_id=dataset.id,
+                    raw_text=raw_ocr_text,
+                    records=raw_records,
+                )
+                metadata = {**metadata, **artifact_meta, "processing_stage": "VALIDATING"}
+            except Exception as exc:
+                logger.warning("PDF artifact upload failed for %s: %s", dataset.id, exc)
 
         existing_signatures = self._load_existing_signatures(db, dataset)
         threshold = get_settings().min_quality_score
@@ -132,6 +151,7 @@ class DatasetProcessor:
         dataset.metadata_json = json.dumps(
             {
                 **metadata,
+                "processing_stage": "TRAINING_READY",
                 "original_url": processed_url,
                 "original_path": processed_path,
                 "training_record_path": ready_path,
