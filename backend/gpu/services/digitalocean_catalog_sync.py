@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.gpu.services.digitalocean_api import DigitalOceanApiClient
@@ -35,6 +35,35 @@ class DigitalOceanCatalogSyncService:
 
         gpu_sizes = client.list_gpu_sizes()
         synced_at = datetime.now(timezone.utc)
+        provider_name = provider_record.provider_name
+
+        if not gpu_sizes:
+            preserved_count = db.scalar(
+                select(func.count())
+                .select_from(GpuCatalog)
+                .where(
+                    GpuCatalog.provider_id == provider_record.id,
+                    GpuCatalog.availability.is_(True),
+                )
+            ) or 0
+            logger.warning(
+                "GPU catalog sync returned no GPU data provider=%s synced_at=%s "
+                "returned_gpu_count=0 catalog_update_count=0 preserved_existing_count=%d",
+                provider_name,
+                synced_at.isoformat(),
+                preserved_count,
+            )
+            return {
+                "status": "warning",
+                "provider": provider_name,
+                "synced_at": synced_at.isoformat(),
+                "synced": 0,
+                "returned_gpu_count": 0,
+                "catalog_update_count": 0,
+                "preserved_existing": True,
+                "message": "Provider returned no GPU catalog data. Existing catalog preserved.",
+            }
+
         seen_keys: set[tuple[str, str]] = set()
         created = updated = 0
 
@@ -99,17 +128,26 @@ class DigitalOceanCatalogSyncService:
                     updated += 1
 
         db.commit()
+        catalog_update_count = created + updated
         logger.info(
-            "DigitalOcean GPU catalog sync complete created=%d updated=%d sizes=%d",
-            created,
-            updated,
+            "GPU catalog sync complete provider=%s synced_at=%s returned_gpu_count=%d "
+            "catalog_update_count=%d",
+            provider_name,
+            synced_at.isoformat(),
             len(gpu_sizes),
+            catalog_update_count,
         )
         return {
-            "provider": "digitalocean",
+            "status": "success",
+            "provider": provider_name,
             "synced_at": synced_at.isoformat(),
+            "synced": catalog_update_count,
+            "returned_gpu_count": len(gpu_sizes),
+            "catalog_update_count": catalog_update_count,
             "gpu_size_count": len(gpu_sizes),
             "catalog_entries": len(seen_keys),
             "created": created,
             "updated": updated,
+            "preserved_existing": False,
+            "message": "GPU catalog updated.",
         }

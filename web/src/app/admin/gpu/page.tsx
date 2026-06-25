@@ -205,13 +205,17 @@ export default function AdminGpuPage() {
     setSyncingCatalog(true);
     setCatalogError(null);
     try {
-      const synced = await syncGpuCatalog("digitalocean");
-      setGpuCatalog(synced);
-      toast.success("DigitalOcean GPU catalog synced from live API.");
+      const syncResult = await syncGpuCatalog("digitalocean");
+      setGpuCatalog(syncResult.gpus);
+      if (syncResult.status === "warning") {
+        toast.warning("No new GPU data received. Existing catalog preserved.");
+      } else {
+        toast.success("GPU catalog updated");
+      }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Catalog sync failed.";
+      const message = error instanceof Error ? error.message : "GPU catalog sync failed";
       setCatalogError(message);
-      toast.error(message);
+      toast.error("GPU catalog sync failed");
     } finally {
       setSyncingCatalog(false);
     }

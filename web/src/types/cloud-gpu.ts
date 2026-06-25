@@ -131,3 +131,11 @@ export interface TrainingCostEstimate {
   gpuName: string;
   providerName: string;
 }
+
+export interface GpuCatalogSyncResult {
+  gpus: CloudGpuCatalogEntry[];
+  status: "success" | "warning";
+  synced: number;
+  preservedExisting: boolean;
+  message: string;
+}

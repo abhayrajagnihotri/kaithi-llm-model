@@ -101,6 +101,7 @@ def test_catalog_sync_upserts_gpu_rows(mock_client_cls, db_session, gpu_api_clie
     response = gpu_api_client.post("/admin/cloud/gpu-catalog/sync?provider=digitalocean")
     assert response.status_code == 200
     body = response.json()
+    assert body["result"]["status"] == "success"
     assert body["result"]["gpu_size_count"] == 1
     assert len(body["gpus"]) == 2
 
@@ -108,6 +109,31 @@ def test_catalog_sync_upserts_gpu_rows(mock_client_cls, db_session, gpu_api_clie
     assert len(synced) == 2
     assert all(g["last_synced_at"] for g in synced)
     assert all(g["availability"] for g in synced)
+
+
+@patch("backend.gpu.services.digitalocean_catalog_sync.DigitalOceanApiClient")
+def test_catalog_sync_preserves_seeded_rows_when_provider_returns_empty(
+    mock_client_cls, db_session, gpu_api_client
+):
+    _configure_digitalocean(db_session)
+    seeded_before = CloudProviderService().list_gpu_catalog(
+        db_session, provider_name="digitalocean"
+    )
+    assert len(seeded_before) >= 1
+
+    mock_client = MagicMock()
+    mock_client_cls.return_value = mock_client
+    mock_client.validate_token.return_value = {"ok": True, "message": "ok", "details": {}}
+    mock_client.list_gpu_sizes.return_value = []
+
+    response = gpu_api_client.post("/admin/cloud/gpu-catalog/sync?provider=digitalocean")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"]["status"] == "warning"
+    assert body["result"]["synced"] == 0
+    assert body["result"]["preserved_existing"] is True
+    assert len(body["gpus"]) == len(seeded_before)
+    assert all(g["availability"] for g in body["gpus"])
 
 
 @patch("backend.gpu.services.spawn_preflight.DigitalOceanApiClient")

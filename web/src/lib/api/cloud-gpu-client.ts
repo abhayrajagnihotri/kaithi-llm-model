@@ -1,6 +1,7 @@
 import type {
   CloudGpuCatalogEntry,
   CloudProvider,
+  GpuCatalogSyncResult,
   GpuInstance,
   GpuRegionAvailability,
   GpuSizeAvailability,
@@ -52,13 +53,28 @@ export async function fetchGpuCatalog(provider?: string): Promise<CloudGpuCatalo
   return (data.gpus ?? []).map(mapCatalogEntry);
 }
 
-export async function syncGpuCatalog(provider = "digitalocean"): Promise<CloudGpuCatalogEntry[]> {
+export async function syncGpuCatalog(provider = "digitalocean"): Promise<GpuCatalogSyncResult> {
   const response = await fetch(
     `/api/admin/cloud/gpu-catalog/sync?provider=${encodeURIComponent(provider)}`,
     { method: "POST", credentials: "include" },
   );
-  const data = await parse<{ gpus?: Record<string, unknown>[] }>(response);
-  return (data.gpus ?? []).map(mapCatalogEntry);
+  const data = await parse<{
+    gpus?: Record<string, unknown>[];
+    result?: Record<string, unknown>;
+  }>(response);
+  const result = data.result ?? {};
+  return {
+    gpus: (data.gpus ?? []).map(mapCatalogEntry),
+    status: result.status === "warning" ? "warning" : "success",
+    synced: Number(result.synced ?? 0),
+    preservedExisting: Boolean(result.preserved_existing),
+    message: String(
+      result.message ??
+        (result.status === "warning"
+          ? "No new GPU data received. Existing catalog preserved."
+          : "GPU catalog updated."),
+    ),
+  };
 }
 
 export async function fetchGpuRegions(provider = "digitalocean"): Promise<{
