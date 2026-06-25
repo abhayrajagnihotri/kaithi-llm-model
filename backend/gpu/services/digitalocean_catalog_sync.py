@@ -10,12 +10,23 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.gpu.services.digitalocean_api import DigitalOceanApiClient
+from backend.gpu.services.digitalocean_api import DigitalOceanApiClient, DigitalOceanSize
 from backend.models.cloud_provider import CloudProvider
 from backend.models.gpu_catalog import GpuCatalog
-from backend.services.cloud_provider_credentials import decrypt_credentials_blob
+from backend.services.cloud_provider_credentials import (
+    decrypt_credentials_blob,
+    parse_configuration_blob,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _regions_for_size(size: DigitalOceanSize, *, default_region: str) -> tuple[str, ...]:
+    """DigitalOcean /v2/sizes often omits regions for GPU slugs; use configured region."""
+    if size.regions:
+        return size.regions
+    region = (default_region or "").strip()
+    return (region,) if region else ()
 
 
 class DigitalOceanCatalogSyncService:
@@ -36,6 +47,8 @@ class DigitalOceanCatalogSyncService:
         gpu_sizes = client.list_gpu_sizes()
         synced_at = datetime.now(timezone.utc)
         provider_name = provider_record.provider_name
+        configuration = parse_configuration_blob(provider_record.configuration)
+        default_region = (configuration.get("region") or "").strip()
 
         if not gpu_sizes:
             preserved_count = db.scalar(
@@ -64,6 +77,44 @@ class DigitalOceanCatalogSyncService:
                 "message": "Provider returned no GPU catalog data. Existing catalog preserved.",
             }
 
+        planned_keys: list[tuple[str, str]] = []
+        for size in gpu_sizes:
+            for region in _regions_for_size(size, default_region=default_region):
+                planned_keys.append((size.slug, region))
+
+        if not planned_keys:
+            preserved_count = db.scalar(
+                select(func.count())
+                .select_from(GpuCatalog)
+                .where(
+                    GpuCatalog.provider_id == provider_record.id,
+                    GpuCatalog.availability.is_(True),
+                )
+            ) or 0
+            logger.warning(
+                "GPU catalog sync could not map sizes to regions provider=%s synced_at=%s "
+                "returned_gpu_count=%d catalog_update_count=0 preserved_existing_count=%d "
+                "default_region=%r",
+                provider_name,
+                synced_at.isoformat(),
+                len(gpu_sizes),
+                preserved_count,
+                default_region or None,
+            )
+            return {
+                "status": "warning",
+                "provider": provider_name,
+                "synced_at": synced_at.isoformat(),
+                "synced": 0,
+                "returned_gpu_count": len(gpu_sizes),
+                "catalog_update_count": 0,
+                "preserved_existing": True,
+                "message": (
+                    "Provider returned GPU sizes without region data. "
+                    "Configure a default region and sync again, or existing catalog was preserved."
+                ),
+            }
+
         seen_keys: set[tuple[str, str]] = set()
         created = updated = 0
 
@@ -74,7 +125,7 @@ class DigitalOceanCatalogSyncService:
             row.availability = False
 
         for size in gpu_sizes:
-            for region in size.regions:
+            for region in _regions_for_size(size, default_region=default_region):
                 key = (size.slug, region)
                 seen_keys.add(key)
                 row = db.scalar(

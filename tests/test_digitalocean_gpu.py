@@ -136,6 +136,49 @@ def test_catalog_sync_preserves_seeded_rows_when_provider_returns_empty(
     assert all(g["availability"] for g in body["gpus"])
 
 
+@patch("backend.gpu.services.digitalocean_catalog_sync.DigitalOceanApiClient")
+def test_catalog_sync_uses_configured_region_when_do_sizes_have_no_regions(
+    mock_client_cls, db_session, gpu_api_client
+):
+    _configure_digitalocean(db_session)
+    mock_client = MagicMock()
+    mock_client_cls.return_value = mock_client
+    mock_client.validate_token.return_value = {"ok": True, "message": "ok", "details": {}}
+    mock_client.list_gpu_sizes.return_value = [
+        DigitalOceanSize(
+            slug="gpu-h100x1-80gb",
+            description="H100 GPU",
+            vcpus=20,
+            memory_mb=245760,
+            disk_gb=720,
+            price_hourly=3.39,
+            regions=(),
+            gpu_name="NVIDIA H100",
+            vram_gb=80.0,
+        ),
+        DigitalOceanSize(
+            slug="gpu-l40sx1-48gb",
+            description="L40S GPU",
+            vcpus=8,
+            memory_mb=65536,
+            disk_gb=500,
+            price_hourly=1.57,
+            regions=(),
+            gpu_name="NVIDIA L40S",
+            vram_gb=48.0,
+        ),
+    ]
+
+    response = gpu_api_client.post("/admin/cloud/gpu-catalog/sync?provider=digitalocean")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"]["status"] == "success"
+    assert body["result"]["catalog_update_count"] == 2
+    assert len(body["gpus"]) >= 2
+    assert all(g["region"] == "nyc3" for g in body["gpus"] if g.get("external_sku_id"))
+    assert all(g["availability"] for g in body["gpus"])
+
+
 @patch("backend.gpu.services.spawn_preflight.DigitalOceanApiClient")
 def test_preflight_rejects_region_mismatch(mock_client_cls, db_session):
     _, catalog_id = _configure_digitalocean(db_session)
