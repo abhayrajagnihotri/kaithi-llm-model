@@ -15,6 +15,7 @@ export interface DatasetEntry {
   status: DatasetStatus;
   validationScore?: number | null;
   errorMessage?: string | null;
+  processingStage?: string | null;
   createdAt: string;
   updatedAt: string;
 }

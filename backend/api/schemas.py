@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Optional
 
@@ -37,6 +38,7 @@ class DatasetItem(BaseModel):
     validation_status: Optional[str] = None
     storage_provider: str
     error_message: Optional[str] = None
+    processing_stage: Optional[str] = None
     processed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
@@ -163,6 +165,19 @@ def dataset_version_to_item(version: DatasetVersion) -> DatasetVersionItem:
     )
 
 
+def _extract_processing_stage(dataset: Dataset) -> str | None:
+    if not dataset.metadata_json:
+        return None
+    try:
+        payload = json.loads(dataset.metadata_json)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(payload, dict):
+        stage = payload.get("processing_stage")
+        return str(stage) if stage else None
+    return None
+
+
 def dataset_to_detail(dataset: Dataset) -> DatasetItem:
     return DatasetItem(
         id=dataset.id,
@@ -184,6 +199,7 @@ def dataset_to_detail(dataset: Dataset) -> DatasetItem:
         validation_status=dataset.validation_status,
         storage_provider=dataset.storage_provider,
         error_message=dataset.error_message,
+        processing_stage=_extract_processing_stage(dataset),
         processed_at=dataset.processed_at,
         created_at=dataset.created_at,
         updated_at=dataset.updated_at,

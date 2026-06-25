@@ -23,6 +23,8 @@ function mapDataset(raw: Record<string, unknown>): DatasetEntry {
       typeof raw.validation_score === "number" ? raw.validation_score : null,
     errorMessage:
       typeof raw.error_message === "string" ? raw.error_message : null,
+    processingStage:
+      typeof raw.processing_stage === "string" ? raw.processing_stage : null,
     createdAt: String(raw.created_at),
     updatedAt: String(raw.updated_at),
   };

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backend.services.combined_file_parser import _parse_pdf_content, _parse_vertical_page_pairs
+from backend.services.pair_parsers import parse_pdf_content, parse_vertical_page_pairs
 from backend.services.pdf_text_normalizer import normalize_pdf_text
 
 KAITHI = "𑂍𑂯𑂲𑂟𑂱"
@@ -19,11 +19,11 @@ def test_normalize_pdf_text_strips_page_numbers():
 
 def test_parse_vertical_page_pairs():
     text = f"{KAITHI}\n{HINDI}\n\n{KAITHI}\n{HINDI}\n"
-    records = _parse_vertical_page_pairs(text)
+    records = parse_vertical_page_pairs(text)
     assert len(records) == 2
 
 
 def test_parse_pdf_content_prefers_labeled_blocks():
     text = f"Kaithi: {KAITHI}\nHindi: {HINDI}\n"
-    records = _parse_pdf_content(text)
+    records = parse_pdf_content(text)
     assert len(records) == 1

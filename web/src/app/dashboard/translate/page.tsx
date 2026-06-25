@@ -15,7 +15,7 @@ export default function AiTranslatePage() {
   return (
     <DashboardShell
       title="AI Translate"
-      description="Upload a Kaithi image to extract text with OCR and translate to Hindi."
+      description="Upload a Kaithi image, enter Kaithi text, or use both to translate to Hindi."
     >
       <AiTranslatePanel />
     </DashboardShell>

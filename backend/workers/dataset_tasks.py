@@ -125,8 +125,10 @@ def process_dataset_task(self, dataset_id: str) -> dict:
             dataset.error_message = f"Processing error (attempt {attempt}): {exc}"
             db.commit()
         if self.request.retries < MAX_RETRIES:
-            logger.info("[dataset=%s] retrying in %ds", dataset_id, RETRY_COUNTDOWN_SECONDS)
-            raise self.retry(exc=exc, countdown=RETRY_COUNTDOWN_SECONDS) from exc
+            is_ocr_failure = "OCR" in str(exc) or "ocr" in str(exc).lower()
+            countdown = RETRY_COUNTDOWN_SECONDS * (2 if is_ocr_failure else 1)
+            logger.info("[dataset=%s] retrying in %ds (ocr=%s)", dataset_id, countdown, is_ocr_failure)
+            raise self.retry(exc=exc, countdown=countdown) from exc
         logger.error("[dataset=%s] exhausted retries — permanent failure", dataset_id)
         return {"success": False, "dataset_id": dataset_id, "error": str(exc)}
     finally:

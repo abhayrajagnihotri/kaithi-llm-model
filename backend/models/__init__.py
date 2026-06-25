@@ -15,6 +15,7 @@ from backend.models.dataset import Dataset, DatasetStatus
 from backend.models.dataset_version import DatasetVersion, DatasetVersionStatus
 from backend.models.evaluation_job import EvaluationJob, EvaluationJobStatus, EvaluationReportStatus
 from backend.models.inference_log import InferenceLog, InferenceStatus
+from backend.models.translation_history import TranslationHistory, TranslationInputType
 from backend.models.model_registry import (
     ACTIVE_DEPLOYED_STATUSES,
     ModelRegistry,
@@ -47,6 +48,8 @@ __all__ = [
     "EvaluationReportStatus",
     "InferenceLog",
     "InferenceStatus",
+    "TranslationHistory",
+    "TranslationInputType",
     "ACTIVE_DEPLOYED_STATUSES",
     "ModelRegistry",
     "ModelRegistryStatus",

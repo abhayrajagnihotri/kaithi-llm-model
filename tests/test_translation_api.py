@@ -132,6 +132,56 @@ def test_image_translation_validation(client):
     assert response.status_code == 422
 
 
+def test_image_translation_empty_request(client):
+    response = client.post("/api/translate/image")
+    assert response.status_code == 422
+    body = response.json()
+    assert body["success"] is False
+    assert "please upload an image or enter kaithi text" in body["error"].lower()
+
+
+def test_text_only_via_image_endpoint(client):
+    response = client.post(
+        "/api/translate/image",
+        data={"kaithi_text": "𑂩𑂰𑂨𑂹𑂩𑂰"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert body["input_type"] == "TEXT"
+    assert body["kaithi_text"]
+    assert body["hindi_text"]
+    assert body["model_version"]
+
+
+def test_both_image_and_text(client):
+    response = client.post(
+        "/api/translate/image",
+        data={"kaithi_text": "𑂩𑂰𑂨𑂹𑂩𑂰"},
+        files={"image": ("page.png", io.BytesIO(b"fake"), "image/png")},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert body["input_type"] == "BOTH"
+    assert body["kaithi_text"]
+    assert body["ocr_text"]
+    assert body["hindi_text"]
+
+
+def test_image_only_via_image_endpoint(client):
+    response = client.post(
+        "/api/translate/image",
+        files={"image": ("page.png", io.BytesIO(b"fake"), "image/png")},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert body["input_type"] == "IMAGE"
+    assert body["ocr_text"]
+    assert body["hindi_text"]
+
+
 def test_model_version(client, db_session):
     response = client.get("/api/model/version")
     assert response.status_code == 200

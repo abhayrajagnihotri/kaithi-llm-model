@@ -70,10 +70,11 @@ class DatasetProcessor:
 
         metadata = self._read_upload_metadata(dataset)
         pdf_metadata: dict | None = None
+        page_images: list[tuple[int, bytes]] | None = None
         if metadata.get("upload_mode") == "combined":
-            metadata = {**metadata, "processing_stage": "ANALYZING_PDF"}
+            metadata = {**metadata, "processing_stage": "ANALYZING"}
             db.commit()
-            parsed = parse_combined_upload(raw_bytes, dataset.file_name)
+            parsed = parse_combined_upload(raw_bytes, dataset.file_name, dataset_id=dataset.id)
             if parsed.error:
                 return self._failure(validation_score, parsed.error)
             raw_records = list(parsed.records)
@@ -82,6 +83,8 @@ class DatasetProcessor:
             if parsed.pdf_metadata:
                 pdf_metadata = parsed.pdf_metadata
                 metadata = {**metadata, **parsed.pdf_metadata}
+            if parsed.page_images:
+                page_images = list(parsed.page_images)
         else:
             raw_records = self._extract_raw_records(raw_bytes, dataset, metadata)
         if not raw_records:
@@ -94,8 +97,9 @@ class DatasetProcessor:
                     dataset_id=dataset.id,
                     raw_text=raw_ocr_text,
                     records=raw_records,
+                    page_images=page_images,
                 )
-                metadata = {**metadata, **artifact_meta, "processing_stage": "VALIDATING"}
+                metadata = {**metadata, **artifact_meta, "processing_stage": "VALIDATING_DATASET"}
             except Exception as exc:
                 logger.warning("PDF artifact upload failed for %s: %s", dataset.id, exc)
 

@@ -1,5 +1,5 @@
 import { getTranslateImageUrl } from "@/lib/api/ai-config";
-import type { TranslateImageResponse, TranslateImageResult } from "@/types/ai";
+import type { TranslateImageResponse, TranslateImageResult, TranslateRequest } from "@/types/ai";
 
 const AI_ALLOWED_TYPES = new Set([
   "image/jpeg",
@@ -11,6 +11,7 @@ const AI_ALLOWED_TYPES = new Set([
 ]);
 
 const AI_MAX_BYTES = 20 * 1024 * 1024; // matches FastAPI OCRService limit
+const MAX_KAITHI_TEXT_LENGTH = 8000;
 
 export function validateAiImageFile(file: File): string | null {
   if (!AI_ALLOWED_TYPES.has(file.type)) {
@@ -28,14 +29,46 @@ export function validateAiImageFile(file: File): string | null {
   return null;
 }
 
-export async function translateImageApi(file: File): Promise<TranslateImageResult> {
-  const validationError = validateAiImageFile(file);
-  if (validationError) {
-    throw new Error(validationError);
+function validateKaithiText(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.length > MAX_KAITHI_TEXT_LENGTH) {
+    return `Kaithi text must be ${MAX_KAITHI_TEXT_LENGTH} characters or fewer.`;
+  }
+  return null;
+}
+
+export async function translateApi(request: TranslateRequest): Promise<TranslateImageResult> {
+  const hasImage = Boolean(request.image);
+  const hasText = Boolean(request.kaithiText?.trim());
+
+  if (!hasImage && !hasText) {
+    throw new Error("Please upload an image or enter Kaithi text.");
+  }
+
+  if (request.image) {
+    const imageError = validateAiImageFile(request.image);
+    if (imageError) {
+      throw new Error(imageError);
+    }
+  }
+
+  if (request.kaithiText) {
+    const textError = validateKaithiText(request.kaithiText);
+    if (textError) {
+      throw new Error(textError);
+    }
   }
 
   const formData = new FormData();
-  formData.append("image", file);
+  if (request.image) {
+    formData.append("image", request.image);
+  }
+  if (request.kaithiText?.trim()) {
+    formData.append("kaithi_text", request.kaithiText.trim());
+  }
 
   let response: Response;
 
@@ -63,12 +96,19 @@ export async function translateImageApi(file: File): Promise<TranslateImageResul
     throw new Error(data.error ?? "Translation failed.");
   }
 
-  if (!data.ocr_text?.trim()) {
-    throw new Error("OCR did not extract any text from the image.");
+  if (!data.hindi_text?.trim()) {
+    throw new Error("Translation did not produce any output.");
   }
 
   return {
-    ocrText: data.ocr_text,
-    translatedText: data.translated_text ?? "",
+    inputType: data.input_type ?? (hasImage && hasText ? "BOTH" : hasImage ? "IMAGE" : "TEXT"),
+    kaithiText: data.kaithi_text ?? undefined,
+    ocrText: data.ocr_text ?? undefined,
+    translatedText: data.hindi_text,
   };
+}
+
+/** @deprecated Use translateApi instead */
+export async function translateImageApi(file: File): Promise<TranslateImageResult> {
+  return translateApi({ image: file });
 }

@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from typing import Optional
+from typing import Literal, Optional
 
 from backend.api.auth import AuthUser, get_current_user
 from backend.middleware.metrics import record_translation
 from backend.models.database import get_db
+from backend.models.translation_history import TranslationInputType
 from backend.services.inference_service import InferenceError
 from backend.services.translation_service import ProductionTranslationService
 
@@ -55,6 +56,8 @@ class TranslateTextResponse(BaseModel):
 
 class TranslateImageResponse(BaseModel):
     success: bool = True
+    input_type: Optional[Literal["IMAGE", "TEXT", "BOTH"]] = None
+    kaithi_text: Optional[str] = None
     ocr_text: Optional[str] = None
     hindi_text: Optional[str] = None
     model_version: Optional[str] = None
@@ -153,15 +156,23 @@ def translate_text_production(
     summary="OCR + translate Kaithi image to Hindi (production)",
 )
 async def translate_image_production(
-    image: UploadFile = File(..., description="Kaithi manuscript image"),
+    image: Optional[UploadFile] = File(None, description="Optional Kaithi manuscript image"),
+    kaithi_text: Optional[str] = Form(None, description="Optional Kaithi Unicode text"),
     user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
     service: ProductionTranslationService = Depends(get_production_translation_service),
 ) -> TranslateImageResponse | JSONResponse:
     try:
-        result = await service.translate_image(db, image, user_id=user.id)
-        record_translation("image", True)
+        result = await service.translate_combined(
+            db,
+            image=image,
+            kaithi_text=kaithi_text,
+            user_id=user.id,
+        )
+        record_translation(result.input_type.value.lower(), True)
         return TranslateImageResponse(
+            input_type=result.input_type.value,
+            kaithi_text=result.kaithi_text,
             ocr_text=result.ocr_text,
             hindi_text=result.hindi_text,
             model_version=result.model_version,

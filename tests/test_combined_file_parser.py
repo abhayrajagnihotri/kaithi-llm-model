@@ -62,65 +62,93 @@ def test_rejects_txt_without_kaithi():
 def test_pdf_missing_both_scripts(monkeypatch):
     monkeypatch.setattr(
         "backend.services.pdf_extraction.extract_pdf_for_dataset",
-        lambda _data: type(
+        lambda _data, dataset_id=None: type(
             "R",
             (),
             {
                 "text": "hello world",
                 "method": "text",
+                "validation_error": "PDF text extraction failed. Scanned document detected. OCR required.",
+                "records": (),
+                "page_images": (),
+                "ocr_confidence_avg": None,
+                "pdf_type": "scanned",
+                "analysis_reason": "text_layer_without_indic_scripts",
+                "processing_stage": "VALIDATING_DATASET",
                 "to_metadata": lambda self: {"pdf_type": "scanned", "ocr_status": "skipped"},
             },
         )(),
     )
     result = parse_combined_upload(b"%PDF-1.4 fake", "empty.pdf")
     assert result.error is not None
-    assert "Kaithi" in result.error or "OCR" in result.error
+    assert "Scanned document detected" in result.error or "Kaithi" in result.error
 
 
 def test_pdf_ocr_no_pairs_message(monkeypatch):
     monkeypatch.setattr(
         "backend.services.pdf_extraction.extract_pdf_for_dataset",
-        lambda _data: type(
+        lambda _data, dataset_id=None: type(
             "R",
             (),
             {
                 "text": "hello world",
                 "method": "ocr",
+                "validation_error": "OCR completed but no Kaithi-Hindi pairs detected.",
+                "records": (),
+                "page_images": (),
+                "ocr_confidence_avg": 0.5,
+                "pdf_type": "scanned",
+                "analysis_reason": "no_text_layer",
+                "processing_stage": "VALIDATING_DATASET",
                 "to_metadata": lambda self: {"pdf_type": "scanned", "ocr_status": "completed"},
             },
         )(),
     )
     result = parse_combined_upload(b"%PDF-1.4 fake", "scan.pdf")
-    assert result.error == "OCR completed but no Kaithi-Hindi pairs found."
+    assert result.error == "OCR completed but no Kaithi-Hindi pairs detected."
 
 
 def test_pdf_empty_text_requires_ocr(monkeypatch):
     monkeypatch.setattr(
         "backend.services.pdf_extraction.extract_pdf_for_dataset",
-        lambda _data: type(
+        lambda _data, dataset_id=None: type(
             "R",
             (),
             {
                 "text": "",
                 "method": "ocr",
+                "validation_error": "PDF text extraction failed. Scanned document detected. OCR required.",
+                "records": (),
+                "page_images": (),
+                "ocr_confidence_avg": None,
+                "pdf_type": "scanned",
+                "analysis_reason": "no_text_layer",
+                "processing_stage": "OCR_PROCESSING",
                 "to_metadata": lambda self: {"pdf_type": "scanned", "ocr_status": "failed"},
             },
         )(),
     )
     result = parse_combined_upload(b"%PDF-1.4 fake", "blank.pdf")
-    assert result.error == "No text detected. OCR processing required."
+    assert "Scanned document detected" in (result.error or "") or result.error == "No text detected. OCR processing required."
 
 
 def test_parse_pdf_with_text_layer(monkeypatch):
     text = f"Kaithi: {KAITHI}\nHindi: {HINDI}\n"
 
-    def fake_extract(_data: bytes):
+    def fake_extract(_data: bytes, dataset_id=None):
         return type(
             "R",
             (),
             {
                 "text": text,
                 "method": "text",
+                "validation_error": None,
+                "records": ({"kaithi_script": KAITHI, "hindi": HINDI},),
+                "page_images": (),
+                "ocr_confidence_avg": None,
+                "pdf_type": "text",
+                "analysis_reason": "text_layer_valid",
+                "processing_stage": "TRAINING_READY",
                 "to_metadata": lambda self: {"pdf_type": "text", "ocr_status": "skipped"},
             },
         )()
@@ -140,13 +168,20 @@ def test_parse_pdf_with_text_layer(monkeypatch):
 def test_parse_pdf_with_ocr_fallback(monkeypatch):
     text = f"{KAITHI}\n{HINDI}\n"
 
-    def fake_extract(_data: bytes):
+    def fake_extract(_data: bytes, dataset_id=None):
         return type(
             "R",
             (),
             {
                 "text": text,
                 "method": "ocr",
+                "validation_error": None,
+                "records": ({"kaithi_script": KAITHI, "hindi": HINDI},),
+                "page_images": ((0, b"png"),),
+                "ocr_confidence_avg": 0.9,
+                "pdf_type": "scanned",
+                "analysis_reason": "no_text_layer",
+                "processing_stage": "TRAINING_READY",
                 "to_metadata": lambda self: {
                     "pdf_type": "scanned",
                     "ocr_status": "completed",
@@ -163,3 +198,4 @@ def test_parse_pdf_with_ocr_fallback(monkeypatch):
     result = parse_combined_upload(b"%PDF-1.4 fake", "scan.pdf")
     assert result.error is None
     assert result.extraction_method == "ocr"
+    assert len(result.page_images) == 1

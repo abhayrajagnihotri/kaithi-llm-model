@@ -43,7 +43,7 @@ export default function DashboardPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <p className="text-sm text-slate-600 dark:text-slate-400">
-                Upload a Kaithi image to run OCR and get an instant Hindi translation.
+                Upload a Kaithi image, enter text directly, or use both for instant Hindi translation.
               </p>
               <Link href="/dashboard/translate">
                 <Button className="btn-glow">Try AI Translate</Button>

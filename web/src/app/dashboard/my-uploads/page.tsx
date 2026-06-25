@@ -141,7 +141,10 @@ export default function MyUploadsPage() {
                         ) : null}
                       </TableCell>
                       <TableCell>
-                        <DatasetStatusBadge status={dataset.status} />
+                        <DatasetStatusBadge
+                          status={dataset.status}
+                          processingStage={dataset.processingStage}
+                        />
                       </TableCell>
                       <TableCell className="text-sm text-slate-500 dark:text-slate-400">
                         {dataset.validationScore != null

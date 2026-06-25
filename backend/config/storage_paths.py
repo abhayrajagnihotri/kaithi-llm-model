@@ -43,6 +43,14 @@ class StoragePathSettings(BaseSettings):
         default="kaithi-datasets/processed/jsonl",
         alias="STORAGE_FOLDER_PROCESSED_JSONL",
     )
+    folder_processed_images: str = Field(
+        default="kaithi-datasets/processed/images",
+        alias="STORAGE_FOLDER_PROCESSED_IMAGES",
+    )
+    folder_processed_extracted: str = Field(
+        default="kaithi-datasets/processed/extracted",
+        alias="STORAGE_FOLDER_PROCESSED_EXTRACTED",
+    )
     folder_models: str = Field(default="kaithi-models", alias="STORAGE_FOLDER_MODELS")
     folder_base_models: str = Field(
         default="kaithi-models/base_models", alias="STORAGE_FOLDER_BASE_MODELS"
