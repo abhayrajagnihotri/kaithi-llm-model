@@ -160,9 +160,78 @@ export const CLOUD_PROVIDER_FORMS: Record<string, CloudProviderFormDef> = {
       },
     ],
   },
+  google_cloud: {
+    label: "Google Cloud",
+    fields: [
+      {
+        key: "service_account_json",
+        label: "Service Account JSON",
+        kind: "textarea",
+        scope: "credentials",
+        required: true,
+        placeholder: '{"type": "service_account", ...}',
+        hint: "IAM → Service Accounts → Keys → Add key → JSON",
+      },
+      {
+        key: "ssh_private_key",
+        label: "SSH Private Key",
+        kind: "textarea",
+        scope: "credentials",
+        required: true,
+        placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----",
+        hint: "Used for GPU metrics, health checks, and bootstrap verification",
+      },
+      {
+        key: "project_id",
+        label: "Project ID",
+        kind: "text",
+        scope: "configuration",
+        required: true,
+        placeholder: "my-gcp-project",
+      },
+      {
+        key: "region",
+        label: "Region",
+        kind: "text",
+        scope: "configuration",
+        required: true,
+        placeholder: "us-central1",
+      },
+      {
+        key: "zone",
+        label: "Zone",
+        kind: "text",
+        scope: "configuration",
+        required: true,
+        placeholder: "us-central1-a",
+        hint: "GPU availability is zone-specific",
+      },
+      {
+        key: "network",
+        label: "VPC Network (optional)",
+        kind: "text",
+        scope: "configuration",
+        placeholder: "global/networks/default",
+      },
+      {
+        key: "subnetwork",
+        label: "Subnetwork (optional)",
+        kind: "text",
+        scope: "configuration",
+        placeholder: "regions/us-central1/subnetworks/default",
+      },
+      {
+        key: "ssh_username",
+        label: "SSH Username",
+        kind: "text",
+        scope: "configuration",
+        placeholder: "ubuntu",
+      },
+    ],
+  },
 };
 
-export const CREDENTIAL_PROVIDER_OPTIONS = ["aws", "runpod", "digitalocean"] as const;
+export const CREDENTIAL_PROVIDER_OPTIONS = ["aws", "digitalocean", "google_cloud", "runpod"] as const;
 
 export type CredentialProviderName = (typeof CREDENTIAL_PROVIDER_OPTIONS)[number];
 
@@ -172,6 +241,7 @@ const SECRET_FIELD_KEYS = new Set([
   "access_key",
   "secret_key",
   "ssh_private_key",
+  "service_account_json",
 ]);
 
 export function isSecretProviderField(key: string): boolean {

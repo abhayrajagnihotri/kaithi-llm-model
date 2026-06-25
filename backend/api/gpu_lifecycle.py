@@ -147,7 +147,9 @@ def validate_provider(
     db: Session = Depends(get_db),
 ) -> ValidateResponse:
     """Live credential check against the provider's API (no simulation)."""
-    name = provider.strip().lower()
+    name = provider.strip().lower().replace("-", "_")
+    if name in {"gcp", "google", "googlecloud"}:
+        name = "google_cloud"
     if name not in supported_providers():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

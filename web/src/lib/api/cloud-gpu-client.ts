@@ -128,6 +128,41 @@ export async function validateDigitalOceanSshKey(): Promise<SshKeyValidationResu
   };
 }
 
+export async function connectGoogleCloudProvider(payload: {
+  credentials: Record<string, string>;
+  configuration?: Record<string, string>;
+}): Promise<CloudProvider[]> {
+  const response = await fetch("/api/admin/cloud/providers/google-cloud/connect", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await parse<{ providers?: Record<string, unknown>[] }>(response);
+  return (data.providers ?? []).map(mapProvider);
+}
+
+export async function fetchGoogleCloudProviderStatus(): Promise<{
+  configured: boolean;
+  status: string;
+  validation: SshKeyValidationResult;
+}> {
+  const response = await fetch("/api/admin/cloud/providers/google-cloud/status", {
+    credentials: "include",
+  });
+  const data = await parse<Record<string, unknown>>(response);
+  const validation = (data.validation as Record<string, unknown>) ?? {};
+  return {
+    configured: Boolean(data.configured),
+    status: String(data.status ?? "INACTIVE"),
+    validation: {
+      ok: Boolean(validation.ok),
+      message: String(validation.message ?? ""),
+      details: (validation.details as Record<string, unknown>) ?? {},
+    },
+  };
+}
+
 export async function fetchGpuInstances(): Promise<GpuInstance[]> {
   const response = await fetch("/api/admin/cloud/instances", { credentials: "include" });
   const data = await parse<{ instances?: Record<string, unknown>[] }>(response);

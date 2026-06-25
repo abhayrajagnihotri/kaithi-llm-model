@@ -15,6 +15,7 @@ from backend.gpu.domain import GpuProviderError, ProviderCredentials
 from backend.gpu.providers.aws_provider import AwsGpuProvider
 from backend.gpu.providers.base import GpuProvider
 from backend.gpu.providers.digitalocean_provider import DigitalOceanGpuProvider
+from backend.gpu.providers.gcp_provider import GcpGpuProvider
 from backend.gpu.providers.runpod_provider import RunPodGpuProvider
 from backend.services.credential_encryption import decrypt_secret
 from backend.services.cloud_provider_credentials import provider_record_is_configured
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 _REGISTRY: dict[str, type[GpuProvider]] = {
     "aws": AwsGpuProvider,
     "digitalocean": DigitalOceanGpuProvider,
+    "google_cloud": GcpGpuProvider,
     "runpod": RunPodGpuProvider,
 }
 
@@ -114,6 +116,24 @@ def _credentials_from_record(record) -> ProviderCredentials:
             api_token=creds_json.get("api_key") or creds_json.get("api_token"),
             extra={"template_id": config_json.get("template_id", "")},
         )
+    if name == "google_cloud":
+        return ProviderCredentials(
+            provider_name=name,
+            region=config_json.get("region") or creds_json.get("region"),
+            extra={
+                "project_id": config_json.get("project_id", "") or creds_json.get("project_id", ""),
+                "zone": config_json.get("zone", ""),
+                "network": config_json.get("network", "global/networks/default"),
+                "subnetwork": config_json.get("subnetwork", ""),
+                "image": config_json.get(
+                    "image",
+                    "projects/ubuntu-os-cloud/global/images/family/ubuntu-2204-lts",
+                ),
+                "ssh_username": config_json.get("ssh_username", "ubuntu"),
+                "service_account_json": creds_json.get("service_account_json", ""),
+                "ssh_private_key": creds_json.get("ssh_private_key", ""),
+            },
+        )
     return ProviderCredentials(provider_name=name)
 
 
@@ -153,6 +173,21 @@ def _credentials_from_settings(name: str) -> ProviderCredentials:
             api_token=getattr(s, "runpod_api_key", ""),
             extra={"template_id": getattr(s, "runpod_template_id", "")},
         )
+    if name == "google_cloud":
+        return ProviderCredentials(
+            provider_name=name,
+            region=s.gcp_region,
+            extra={
+                "project_id": s.gcp_project_id,
+                "zone": s.gcp_zone,
+                "network": s.gcp_network or "global/networks/default",
+                "subnetwork": s.gcp_subnetwork,
+                "image": s.gcp_image,
+                "ssh_username": s.gcp_ssh_username or "ubuntu",
+                "service_account_json": s.gcp_service_account_json,
+                "ssh_private_key": s.gcp_ssh_private_key,
+            },
+        )
     return ProviderCredentials(provider_name=name)
 
 
@@ -183,4 +218,9 @@ def is_provider_configured(
         return bool((s.aws_access_key_id or "").strip() and (s.aws_secret_access_key or "").strip())
     if name == "runpod":
         return bool((getattr(s, "runpod_api_key", "") or "").strip())
+    if name == "google_cloud":
+        return bool(
+            (getattr(s, "gcp_service_account_json", "") or "").strip()
+            and (getattr(s, "gcp_project_id", "") or "").strip()
+        )
     return False

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.gpu.providers.factory import create_provider
 from backend.gpu.services.digitalocean_api import DigitalOceanApiClient
+from backend.gpu.services.gcp_api import GcpComputeClient
 from backend.gpu.domain import GpuProviderError
 from backend.gpu.services.gpu_manager import GpuManagerError
 from backend.models.cloud_provider import CloudProvider
@@ -53,6 +55,16 @@ def validate_gpu_spawn(
 
     if name == "digitalocean":
         _validate_digitalocean_spawn(
+            db,
+            provider_record=provider_record,
+            catalog_id=catalog_id,
+            instance_type=instance_type,
+            region=region,
+        )
+        return
+
+    if name == "google_cloud":
+        _validate_google_cloud_spawn(
             db,
             provider_record=provider_record,
             catalog_id=catalog_id,
@@ -157,6 +169,85 @@ def _validate_digitalocean_spawn(
         size_slug,
         target_region,
         ssh_key_id,
+    )
+
+
+def _validate_google_cloud_spawn(
+    db: Session,
+    *,
+    provider_record: CloudProvider,
+    catalog_id: str | None,
+    instance_type: str | None,
+    region: str | None,
+) -> None:
+    credentials = decrypt_credentials_blob(provider_record.encrypted_credentials)
+    configuration = parse_configuration_blob(provider_record.configuration)
+    service_account_json = credentials.get("service_account_json", "")
+    project_id = (configuration.get("project_id") or credentials.get("project_id") or "").strip()
+    configured_region = (configuration.get("region") or "us-central1").strip()
+    configured_zone = (configuration.get("zone") or f"{configured_region}-a").strip()
+
+    if not service_account_json or not project_id:
+        raise GpuManagerError(
+            "Google Cloud credentials not configured. "
+            "Save service account JSON, project ID, region, and zone in the admin GPU page."
+        )
+
+    catalog: GpuCatalog | None = None
+    if catalog_id:
+        catalog = db.get(GpuCatalog, catalog_id)
+        if catalog is None:
+            raise GpuManagerError("GPU catalog entry not found.")
+        if catalog.provider_id != provider_record.id:
+            raise GpuManagerError("GPU catalog entry does not belong to Google Cloud.")
+        if not catalog.availability:
+            raise GpuManagerError("Selected GPU catalog entry is not available.")
+
+    target_zone = configured_zone
+    metadata: dict[str, Any] = {}
+    if catalog is not None:
+        if catalog.metadata_json:
+            try:
+                parsed = json.loads(catalog.metadata_json)
+                if isinstance(parsed, dict):
+                    metadata = parsed
+            except json.JSONDecodeError:
+                metadata = {}
+        target_zone = str(metadata.get("zone") or catalog.region or configured_zone).strip()
+        instance_type = catalog.instance_type
+
+    machine_type = (instance_type or "").strip()
+    if not machine_type:
+        raise GpuManagerError("GPU machine type (catalog entry or instance type) is required.")
+
+    client = GcpComputeClient(
+        service_account_json=service_account_json,
+        project_id=project_id,
+        region=configured_region,
+        zone=target_zone,
+    )
+    validation = client.validate_connection()
+    if not validation.get("ok"):
+        raise GpuManagerError(str(validation.get("message") or "Google Cloud credentials invalid."))
+
+    accelerator_type = str(metadata.get("accelerator_type") or "").strip()
+    if accelerator_type and not client.accelerator_available(accelerator_type):
+        raise GpuManagerError(
+            f"GPU accelerator '{accelerator_type}' is not available in zone {target_zone}."
+        )
+
+    quota_warning = client.check_gpu_quota_warning()
+    if quota_warning:
+        raise GpuManagerError(quota_warning)
+
+    if region and region.strip() and region.strip() not in {configured_region, target_zone}:
+        raise GpuManagerError("Selected region/zone is not supported for Google Cloud GPU creation.")
+
+    logger.info(
+        "Google Cloud spawn pre-flight passed machine_type=%s zone=%s accelerator=%s",
+        machine_type,
+        target_zone,
+        accelerator_type or "built-in",
     )
 
 

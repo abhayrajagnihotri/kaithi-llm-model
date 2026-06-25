@@ -152,4 +152,4 @@ export interface CloudGpuPricingEntry {
   lastSyncedAt?: string | null;
 }
 
-export type CatalogProviderFilter = "all" | "aws" | "digitalocean" | "runpod" | "local";
+export type CatalogProviderFilter = "all" | "aws" | "digitalocean" | "google_cloud" | "runpod" | "local";

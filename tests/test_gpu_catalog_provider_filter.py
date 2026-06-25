@@ -38,6 +38,8 @@ def test_normalize_catalog_provider_filter():
     assert normalize_catalog_provider_filter("*") is None
     assert normalize_catalog_provider_filter("AWS") == "aws"
     assert normalize_catalog_provider_filter("digitalocean") == "digitalocean"
+    assert normalize_catalog_provider_filter("google-cloud") == "google_cloud"
+    assert normalize_catalog_provider_filter("gcp") == "google_cloud"
 
 
 def test_list_gpu_catalog_filters_by_provider(db_session):

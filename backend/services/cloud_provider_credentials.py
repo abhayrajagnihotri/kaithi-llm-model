@@ -16,6 +16,7 @@ _SECRET_FIELDS = frozenset(
         "access_key",
         "secret_key",
         "ssh_private_key",
+        "service_account_json",
     }
 )
 
@@ -37,6 +38,10 @@ _PROVIDER_REQUIRED: dict[str, dict[str, set[str]]] = {
     "runpod": {
         "credentials": {"api_key"},
         "configuration": set(),
+    },
+    "google_cloud": {
+        "credentials": {"service_account_json", "ssh_private_key"},
+        "configuration": {"project_id", "region", "zone"},
     },
     "local": {
         "credentials": set(),
@@ -107,6 +112,15 @@ def merge_provider_payload(
     if name == "aws":
         merged_configuration.setdefault("region", "us-east-1")
         merged_configuration.setdefault("ssh_username", "ubuntu")
+    if name == "google_cloud":
+        merged_configuration.setdefault("region", "us-central1")
+        merged_configuration.setdefault("zone", "us-central1-a")
+        merged_configuration.setdefault("ssh_username", "ubuntu")
+        merged_configuration.setdefault("network", "global/networks/default")
+        merged_configuration.setdefault(
+            "image",
+            "projects/ubuntu-os-cloud/global/images/family/ubuntu-2204-lts",
+        )
 
     return merged_credentials, merged_configuration
 

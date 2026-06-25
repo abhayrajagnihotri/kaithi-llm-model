@@ -65,6 +65,8 @@ class SpawnRequest:
     name: Optional[str] = None
     # Correlation id used for tagging/naming the cloud resource.
     ref: str = ""
+    # Optional catalog metadata (accelerator type, SKU hints, etc.).
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

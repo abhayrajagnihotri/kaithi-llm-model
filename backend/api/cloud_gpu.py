@@ -12,7 +12,9 @@ from backend.api.auth import AuthUser, require_admin
 from backend.gpu.services.aws_catalog_sync import AwsCatalogSyncService
 from backend.gpu.services.digitalocean_api import DigitalOceanApiClient
 from backend.gpu.services.digitalocean_catalog_sync import DigitalOceanCatalogSyncService
+from backend.gpu.services.gcp_catalog_sync import GcpCatalogSyncService
 from backend.gpu.services.spawn_preflight import validate_digitalocean_ssh_key
+from backend.gpu.providers.factory import create_provider
 from backend.models.database import get_db
 from backend.services.admin_audit_service import AdminAuditService
 from backend.services.cloud_provider_credentials import (
@@ -179,6 +181,12 @@ def _run_catalog_sync(db: Session, *, provider_name: str) -> dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    if name == "google_cloud":
+        try:
+            return GcpCatalogSyncService().sync(db, provider_record=provider_record)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail=f"Catalog sync is not supported for provider '{name}'.",
@@ -260,6 +268,95 @@ def list_gpu_regions(
         provider=name,
         regions=payload.get("regions") or [],
         sizes=payload.get("sizes") or [],
+    )
+
+
+class GcpConnectRequest(BaseModel):
+    credentials: dict[str, str] = Field(default_factory=dict)
+    configuration: Optional[dict[str, str]] = None
+
+
+class GcpProviderStatusResponse(BaseModel):
+    success: bool = True
+    provider: str = "google_cloud"
+    configured: bool = False
+    status: str = "INACTIVE"
+    validation: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/providers/google-cloud/connect", response_model=CloudProviderListResponse)
+def connect_google_cloud_provider(
+    payload: GcpConnectRequest,
+    request: Request,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CloudProviderListResponse:
+    """Save Google Cloud credentials and validate connectivity."""
+    service = CloudProviderService()
+    try:
+        service.upsert_provider_credentials(
+            db,
+            provider_name="google_cloud",
+            credentials=payload.credentials,
+            configuration=payload.configuration,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    provider_record = service.get_provider_by_name(db, "google_cloud")
+    validation: dict[str, Any] = {"ok": False, "message": "Not validated."}
+    if provider_record is not None:
+        try:
+            driver = create_provider("google_cloud", cloud_provider_record=provider_record)
+            validation = driver.validate_connection()
+        except Exception as exc:
+            validation = {"ok": False, "message": str(exc), "details": {}}
+
+    AdminAuditService().log_action(
+        db,
+        admin_user_id=admin.id,
+        action="cloud.provider.connect",
+        resource_type="cloud_provider",
+        resource_id="google_cloud",
+        ip_address=request.client.host if request.client else None,
+    )
+    providers = service.list_providers(db) or []
+    if not validation.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(validation.get("message") or "Google Cloud credential validation failed."),
+        )
+    return CloudProviderListResponse(providers=providers)
+
+
+@router.get("/providers/google-cloud/status", response_model=GcpProviderStatusResponse)
+def google_cloud_provider_status(
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GcpProviderStatusResponse:
+    """Return Google Cloud provider configuration and live validation status."""
+    service = CloudProviderService()
+    provider_record = service.get_provider_by_name(db, "google_cloud")
+    if provider_record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found.")
+
+    configured = provider_record_is_configured(
+        "google_cloud",
+        encrypted_credentials=provider_record.encrypted_credentials,
+        configuration_raw=provider_record.configuration,
+    )
+    validation: dict[str, Any] = {"ok": False, "message": "Credentials not configured."}
+    if configured:
+        try:
+            driver = create_provider("google_cloud", cloud_provider_record=provider_record)
+            validation = driver.validate_connection()
+        except Exception as exc:
+            validation = {"ok": False, "message": str(exc), "details": {}}
+
+    return GcpProviderStatusResponse(
+        configured=configured,
+        status=provider_record.status.value,
+        validation=validation,
     )
 
 

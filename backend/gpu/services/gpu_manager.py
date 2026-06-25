@@ -146,6 +146,19 @@ class GpuManager:
         record = self._require(db, instance_pk)
         try:
             provider = self._provider_for(db, record)
+            spawn_extra: dict[str, Any] = {}
+            if record.catalog_id:
+                catalog = db.get(GpuCatalog, record.catalog_id)
+                if catalog is not None:
+                    if catalog.external_sku_id:
+                        spawn_extra["external_sku_id"] = catalog.external_sku_id
+                    if catalog.metadata_json:
+                        try:
+                            metadata = json.loads(catalog.metadata_json)
+                            if isinstance(metadata, dict):
+                                spawn_extra.update(metadata)
+                        except json.JSONDecodeError:
+                            pass
             request = SpawnRequest(
                 instance_type=instance_type,
                 region=region or (record.region or ""),
@@ -153,6 +166,7 @@ class GpuManager:
                 purpose=DomainPurpose(record.purpose.value),
                 name=record.name,
                 ref=record.id,
+                extra=spawn_extra,
             )
             instance = provider.create_instance(request)
             record.instance_id = instance.instance_id

@@ -54,10 +54,15 @@ const CATALOG_VIEW_PROVIDERS: { value: CatalogProviderFilter; label: string }[] 
   { value: "all", label: "All Providers" },
   { value: "aws", label: "AWS" },
   { value: "digitalocean", label: "DigitalOcean" },
+  { value: "google_cloud", label: "Google Cloud" },
   { value: "runpod", label: "RunPod" },
 ];
 
-const SYNCABLE_CATALOG_PROVIDERS = new Set<CatalogProviderFilter>(["aws", "digitalocean"]);
+const SYNCABLE_CATALOG_PROVIDERS = new Set<CatalogProviderFilter>([
+  "aws",
+  "digitalocean",
+  "google_cloud",
+]);
 
 const TRANSITIONAL = new Set(["CREATING", "PROVISIONING", "BOOTING"]);
 const BOOTSTRAP_ACTIVE = new Set([

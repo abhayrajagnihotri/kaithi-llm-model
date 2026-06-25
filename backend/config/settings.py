@@ -102,7 +102,7 @@ class Settings(BaseSettings):
     gpu_mode: str = Field(default="cloud", alias="GPU_MODE")
     # Comma-separated providers exposed in the admin UI / spawn API.
     supported_providers_raw: str = Field(
-        default="aws,digitalocean,runpod", alias="SUPPORTED_PROVIDERS"
+        default="aws,digitalocean,google_cloud,runpod", alias="SUPPORTED_PROVIDERS"
     )
     gpu_provider: str = Field(default="local", alias="GPU_PROVIDER")
     gpu_instance_ready_timeout_seconds: int = Field(
@@ -153,6 +153,20 @@ class Settings(BaseSettings):
     # RunPod GPU
     runpod_api_key: str = Field(default="", alias="RUNPOD_API_KEY")
     runpod_template_id: str = Field(default="", alias="RUNPOD_TEMPLATE_ID")
+
+    # Google Cloud GPU
+    gcp_project_id: str = Field(default="", alias="GCP_PROJECT_ID")
+    gcp_service_account_json: str = Field(default="", alias="GCP_SERVICE_ACCOUNT_JSON")
+    gcp_region: str = Field(default="us-central1", alias="GCP_REGION")
+    gcp_zone: str = Field(default="us-central1-a", alias="GCP_ZONE")
+    gcp_network: str = Field(default="global/networks/default", alias="GCP_NETWORK")
+    gcp_subnetwork: str = Field(default="", alias="GCP_SUBNETWORK")
+    gcp_image: str = Field(
+        default="projects/ubuntu-os-cloud/global/images/family/ubuntu-2204-lts",
+        alias="GCP_IMAGE",
+    )
+    gcp_ssh_username: str = Field(default="ubuntu", alias="GCP_SSH_USERNAME")
+    gcp_ssh_private_key: str = Field(default="", alias="GCP_SSH_PRIVATE_KEY")
 
     # DigitalOcean SSH (for remote GPU verification)
     do_ssh_username: str = Field(default="root", alias="DO_SSH_USERNAME")

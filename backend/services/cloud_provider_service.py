@@ -29,9 +29,11 @@ def normalize_catalog_provider_filter(provider_name: str | None) -> str | None:
     """Return provider slug for DB filtering, or None for all providers."""
     if not provider_name:
         return None
-    name = provider_name.strip().lower()
+    name = provider_name.strip().lower().replace("-", "_")
     if name in {"", "all", "*"}:
         return None
+    if name in {"gcp", "google", "googlecloud"}:
+        return "google_cloud"
     return name
 
 
@@ -39,7 +41,7 @@ class CloudProviderService:
     def ensure_providers(self, db: Session) -> list[CloudProvider]:
         """Seed default cloud provider records if missing."""
         providers = []
-        for name in ("local", "aws", "runpod", "digitalocean"):
+        for name in ("local", "aws", "runpod", "digitalocean", "google_cloud"):
             record = db.scalar(
                 select(CloudProvider).where(CloudProvider.provider_name == name)
             )
