@@ -37,6 +37,18 @@ celery_app.conf.update(
     enable_utc=True,
     task_track_started=True,
     worker_prefetch_multiplier=1,
-    # No automatic training schedule — training starts only via admin action.
-    beat_schedule={},
+    beat_schedule={
+        "gpu-sync-all": {
+            "task": "gpu.sync_all",
+            "schedule": float(settings.gpu_sync_interval_seconds),
+        },
+        "gpu-health-check-all": {
+            "task": "gpu.health_check_all",
+            "schedule": float(settings.gpu_health_check_interval_seconds),
+        },
+        "gpu-cleanup-idle": {
+            "task": "gpu.cleanup_idle",
+            "schedule": float(max(settings.gpu_idle_timeout_hours, 1) * 3600),
+        },
+    },
 )

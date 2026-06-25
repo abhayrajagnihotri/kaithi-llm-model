@@ -198,6 +198,12 @@ class CloudProviderService:
     def get_provider_record(self, db: Session, provider_id: str) -> CloudProvider | None:
         return db.get(CloudProvider, provider_id)
 
+    def get_provider_by_name(self, db: Session, provider_name: str) -> CloudProvider | None:
+        self.ensure_providers(db)
+        return db.scalar(
+            select(CloudProvider).where(CloudProvider.provider_name == provider_name.lower())
+        )
+
     @staticmethod
     def _provider_to_dict(record: CloudProvider, *, configured: bool) -> dict[str, Any]:
         config: dict = {}
@@ -229,12 +235,14 @@ class CloudProviderService:
             "provider_name": provider.provider_name,
             "gpu_name": catalog.gpu_name,
             "instance_type": catalog.instance_type,
+            "external_sku_id": catalog.external_sku_id,
             "vram_gb": catalog.vram_gb,
             "cpu_cores": catalog.cpu_cores,
             "ram_gb": catalog.ram_gb,
             "region": catalog.region,
             "hourly_cost": catalog.hourly_cost,
             "availability": catalog.availability,
+            "last_synced_at": catalog.last_synced_at.isoformat() if catalog.last_synced_at else None,
             "metadata": metadata,
         }
 

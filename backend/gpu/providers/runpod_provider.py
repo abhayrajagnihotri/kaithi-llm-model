@@ -156,6 +156,50 @@ class RunPodGpuProvider(GpuProvider):
         self._graphql(mutation, {"podId": instance_id})
         logger.info("Terminated RunPod pod %s", instance_id)
 
+    def list_instances(self, *, tag: str = "kaithi-gpu-worker") -> list[ProviderInstance]:
+        query = """
+        query listPods {
+          myself {
+            pods {
+              id
+              desiredStatus
+              name
+              runtime {
+                ports { ip isIpPublic privatePort }
+              }
+            }
+          }
+        }
+        """
+        try:
+            pods = (self._graphql(query).get("myself") or {}).get("pods") or []
+        except GpuProviderError:
+            return []
+        instances: list[ProviderInstance] = []
+        for pod in pods:
+            name = str(pod.get("name") or "")
+            if not name.startswith("kaithi-gpu"):
+                continue
+            desired = pod.get("desiredStatus", "CREATED")
+            state = _STATE_MAP.get(desired, ProviderState.PROVISIONING)
+            public_ip = None
+            for port in (pod.get("runtime") or {}).get("ports") or []:
+                if port.get("isIpPublic"):
+                    public_ip = port.get("ip")
+                    break
+            instances.append(
+                ProviderInstance(
+                    instance_id=str(pod.get("id")),
+                    provider=self.provider_name,
+                    region="global",
+                    instance_type="",
+                    state=state,
+                    public_ip=public_ip,
+                    raw={"desiredStatus": desired, "name": pod.get("name")},
+                )
+            )
+        return instances
+
     def _fetch_pod(self, pod_id: str) -> dict:
         query = """
         query getPod($podId: String!) {

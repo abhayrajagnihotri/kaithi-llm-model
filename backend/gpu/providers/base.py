@@ -73,6 +73,18 @@ class GpuProvider(ABC):
     def get_status(self, instance_id: str) -> ProviderInstance:
         """Poll the cloud API for current state + networking."""
 
+    def get_instance_status(self, instance_id: str) -> ProviderInstance:
+        """Alias for ``get_status`` (lifecycle API naming)."""
+        return self.get_status(instance_id)
+
+    def list_instances(self, *, tag: str = "kaithi-gpu-worker") -> list[ProviderInstance]:
+        """List cloud instances managed by this platform. Override per provider."""
+        return []
+
+    def destroy_instance(self, instance_id: str) -> None:
+        """Alias for ``terminate_instance``."""
+        self.terminate_instance(instance_id)
+
     # --- Telemetry ---------------------------------------------------------
 
     @abstractmethod

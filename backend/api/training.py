@@ -9,12 +9,16 @@ from sqlalchemy.orm import Session
 
 from backend.api.auth import AuthUser, get_current_user, require_admin
 from backend.api.training_schemas import (
+    TrainingCheckpointItem,
+    TrainingCheckpointListResponse,
     TrainingHistoryResponse,
     TrainingJobCreateRequest,
     TrainingJobCreateResponse,
     TrainingJobDetailResponse,
     TrainingJobListResponse,
     TrainingJobStatusUpdateRequest,
+    TrainingLogsResponse,
+    TrainingModelDownloadResponse,
     TrainingStartRequest,
     TrainingStartResponse,
     TrainingStatusResponse,
@@ -23,7 +27,9 @@ from backend.api.training_schemas import (
 )
 from backend.models.database import get_db
 from backend.services.gpu_environment import detect_gpu
+from backend.services.training_checkpoint_service import TrainingCheckpointService
 from backend.services.training_job_service import TrainingJobError, TrainingJobService
+from backend.services.training_preflight import training_display_status
 from backend.services.training_service import TrainingService
 
 logger = logging.getLogger(__name__)
@@ -149,8 +155,24 @@ def list_training_jobs(
     user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TrainingJobListResponse:
-    jobs = TrainingJobService().list_jobs(db)
+    is_admin = user.role == "admin"
+    jobs = TrainingJobService().list_jobs(
+        db,
+        created_by=None if is_admin else user.id,
+    )
     return TrainingJobListResponse(jobs=[job_to_item(job) for job in jobs])
+
+
+def _get_job_or_404(db: Session, job_id: str, user: AuthUser) -> TrainingJob:
+    service = TrainingJobService()
+    job = service.get_job(db, job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Training job not found.")
+    try:
+        service.assert_job_access(job, user.id, is_admin=user.role == "admin")
+    except TrainingJobError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return job
 
 
 @router.get("/jobs/{job_id}", response_model=TrainingJobDetailResponse, summary="Training job details")
@@ -159,9 +181,71 @@ def training_job_detail(
     user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TrainingJobDetailResponse:
-    job = TrainingJobService().get_job(db, job_id)
-    if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Training job not found.")
+    job = _get_job_or_404(db, job_id, user)
+    return TrainingJobDetailResponse(job=job_to_detail(job))
+
+
+@router.get("/jobs/{job_id}/logs", response_model=TrainingLogsResponse, summary="Training job logs")
+def training_job_logs(
+    job_id: str,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TrainingLogsResponse:
+    job = _get_job_or_404(db, job_id, user)
+    return TrainingLogsResponse(job_id=job.job_id, logs=job.training_logs or "")
+
+
+@router.get(
+    "/jobs/{job_id}/checkpoints",
+    response_model=TrainingCheckpointListResponse,
+    summary="Training job checkpoints",
+)
+def training_job_checkpoints(
+    job_id: str,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TrainingCheckpointListResponse:
+    job = _get_job_or_404(db, job_id, user)
+    rows = TrainingCheckpointService().list_for_job(db, job.id)
+    return TrainingCheckpointListResponse(
+        checkpoints=[TrainingCheckpointItem(**row) for row in rows]
+    )
+
+
+@router.get(
+    "/jobs/{job_id}/model/download",
+    response_model=TrainingModelDownloadResponse,
+    summary="Signed URL for trained model download",
+)
+def training_job_model_download(
+    job_id: str,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TrainingModelDownloadResponse:
+    job = _get_job_or_404(db, job_id, user)
+    service = TrainingJobService()
+    try:
+        url = service.get_model_download_url(db, job.id)
+    except TrainingJobError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return TrainingModelDownloadResponse(job_id=job.job_id, download_url=url, expires_in=3600)
+
+
+@router.post(
+    "/jobs/{job_id}/resume",
+    response_model=TrainingJobDetailResponse,
+    summary="Resume paused or checkpointed training job",
+)
+def resume_training_job(
+    job_id: str,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> TrainingJobDetailResponse:
+    service = TrainingJobService()
+    try:
+        job = service.resume_job(db, job_id)
+    except TrainingJobError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return TrainingJobDetailResponse(job=job_to_detail(job))
 
 

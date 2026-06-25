@@ -112,6 +112,17 @@ class Settings(BaseSettings):
         default="kaithi-training-worker:latest", alias="GPU_WORKER_DOCKER_IMAGE"
     )
     gpu_terminate_on_complete: bool = Field(default=False, alias="GPU_TERMINATE_ON_COMPLETE")
+    gpu_sync_interval_seconds: int = Field(default=300, alias="GPU_SYNC_INTERVAL_SECONDS")
+    gpu_health_check_interval_seconds: int = Field(
+        default=600, alias="GPU_HEALTH_CHECK_INTERVAL_SECONDS"
+    )
+    gpu_idle_timeout_hours: int = Field(default=24, alias="GPU_IDLE_TIMEOUT_HOURS")
+    gpu_auto_stop_idle: bool = Field(default=False, alias="GPU_AUTO_STOP_IDLE")
+    gpu_auto_destroy_idle: bool = Field(default=False, alias="GPU_AUTO_DESTROY_IDLE")
+    gpu_operation_max_retries: int = Field(default=3, alias="GPU_OPERATION_MAX_RETRIES")
+    training_cleanup_policy: str = Field(default="KEEP", alias="TRAINING_CLEANUP_POLICY")
+    training_max_retries: int = Field(default=3, alias="TRAINING_MAX_RETRIES")
+    training_checkpoint_frequency: int = Field(default=100, alias="TRAINING_CHECKPOINT_FREQUENCY")
 
     @property
     def supported_providers(self) -> list[str]:

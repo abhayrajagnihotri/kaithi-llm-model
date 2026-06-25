@@ -17,6 +17,7 @@ from backend.gpu.providers.base import GpuProvider
 from backend.gpu.providers.digitalocean_provider import DigitalOceanGpuProvider
 from backend.gpu.providers.runpod_provider import RunPodGpuProvider
 from backend.services.credential_encryption import decrypt_secret
+from backend.services.cloud_provider_credentials import provider_record_is_configured
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +156,25 @@ def _credentials_from_settings(name: str) -> ProviderCredentials:
     return ProviderCredentials(provider_name=name)
 
 
-def is_provider_configured(provider_name: str, settings=None) -> bool:
+def is_provider_configured(
+    provider_name: str,
+    settings=None,
+    *,
+    encrypted_credentials: str | None = None,
+    configuration_raw: str | None = None,
+) -> bool:
+    """Return True when provider credentials are present.
+
+    Prefer DB-stored credentials when ``encrypted_credentials`` is supplied;
+    otherwise fall back to environment settings (legacy/dev).
+    """
+    if encrypted_credentials is not None or configuration_raw is not None:
+        return provider_record_is_configured(
+            provider_name,
+            encrypted_credentials=encrypted_credentials,
+            configuration_raw=configuration_raw,
+        )
+
     s = settings or get_settings()
     name = provider_name.strip().lower()
     if name == "digitalocean":

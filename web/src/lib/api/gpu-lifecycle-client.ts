@@ -1,4 +1,6 @@
 import type {
+  BootstrapLogEntry,
+  GpuHealth,
   GpuInstance,
   GpuLifecycleProvider,
   GpuMetrics,
@@ -131,6 +133,59 @@ export async function gpuMetrics(id: string): Promise<GpuMetrics> {
   };
 }
 
+export async function gpuHealth(id: string): Promise<GpuHealth> {
+  const response = await fetch(`/api/gpu/${encodeURIComponent(id)}/health`, {
+    credentials: "include",
+  });
+  const data = await parse<{ health: Record<string, unknown> }>(response);
+  const h = data.health;
+  return {
+    status: String(h.status ?? "unknown"),
+    gpu: h.gpu != null ? String(h.gpu) : undefined,
+    cuda: h.cuda == null ? undefined : Boolean(h.cuda),
+    docker: h.docker == null ? undefined : Boolean(h.docker),
+    worker: h.worker == null ? undefined : Boolean(h.worker),
+    ssh: h.ssh == null ? undefined : Boolean(h.ssh),
+    bootstrapStatus: (h.bootstrap_status as string | null) ?? null,
+    bootstrapStep: (h.bootstrap_step as string | null) ?? null,
+    bootstrapProgress:
+      h.bootstrap_progress == null ? undefined : Number(h.bootstrap_progress),
+    message: h.message != null ? String(h.message) : undefined,
+    checkedAt: (h.checked_at as string | null) ?? undefined,
+  };
+}
+
+export async function fetchBootstrapLogs(id: string): Promise<BootstrapLogEntry[]> {
+  const response = await fetch(`/api/gpu/${encodeURIComponent(id)}/bootstrap/logs`, {
+    credentials: "include",
+  });
+  const data = await parse<{ logs?: Record<string, unknown>[] }>(response);
+  return (data.logs ?? []).map((entry) => ({
+    ts: entry.ts != null ? String(entry.ts) : undefined,
+    step: entry.step != null ? String(entry.step) : undefined,
+    level: entry.level != null ? String(entry.level) : undefined,
+    message: entry.message != null ? String(entry.message) : undefined,
+  }));
+}
+
+export async function retryBootstrap(id: string): Promise<GpuInstance> {
+  const response = await fetch(`/api/gpu/${encodeURIComponent(id)}/bootstrap/retry`, {
+    method: "POST",
+    credentials: "include",
+  });
+  const data = await parse<{ instance: Record<string, unknown> }>(response);
+  return mapInstance(data.instance);
+}
+
+export async function syncGpu(id: string): Promise<GpuInstance> {
+  const response = await fetch(`/api/gpu/${encodeURIComponent(id)}/sync`, {
+    method: "POST",
+    credentials: "include",
+  });
+  const data = await parse<{ instance: Record<string, unknown> }>(response);
+  return mapInstance(data.instance);
+}
+
 function mapInstance(raw: Record<string, unknown>): GpuInstance {
   return {
     id: String(raw.id),
@@ -138,6 +193,7 @@ function mapInstance(raw: Record<string, unknown>): GpuInstance {
     purpose: (raw.purpose as string | null) ?? null,
     provider: String(raw.provider),
     providerId: (raw.provider_id as string | null) ?? null,
+    providerInstanceId: (raw.provider_instance_id as string | null) ?? null,
     catalogId: (raw.catalog_id as string | null) ?? null,
     instanceId: String(raw.instance_id ?? ""),
     gpuType: String(raw.gpu_type ?? ""),
@@ -145,8 +201,23 @@ function mapInstance(raw: Record<string, unknown>): GpuInstance {
     region: (raw.region as string | null) ?? null,
     hourlyCost: raw.hourly_cost == null ? null : Number(raw.hourly_cost),
     status: String(raw.status),
+    bootstrapStatus: (raw.bootstrap_status as string | null) ?? null,
+    bootstrapStep: (raw.bootstrap_step as string | null) ?? null,
+    bootstrapProgress:
+      raw.bootstrap_progress == null ? undefined : Number(raw.bootstrap_progress),
+    gpuReadyAt: (raw.gpu_ready_at as string | null) ?? null,
+    lastHealthCheck: (raw.last_health_check as string | null) ?? null,
+    lastSyncedAt: (raw.last_synced_at as string | null) ?? null,
+    healthStatus: (raw.health_status as string | null) ?? null,
+    displayStatus: (raw.display_status as string | null) ?? undefined,
+    runningTimeDisplay: raw.running_time_display != null ? String(raw.running_time_display) : undefined,
+    estimatedCost: raw.estimated_cost == null ? undefined : Number(raw.estimated_cost),
+    destroyReason: (raw.destroy_reason as string | null) ?? null,
+    destroyedAt: (raw.destroyed_at as string | null) ?? null,
+    failureReason: (raw.failure_reason as string | null) ?? null,
     gpuDetails: (raw.gpu_details as Record<string, unknown>) ?? {},
     trainingJobId: (raw.training_job_id as string | null) ?? null,
+    readyForTraining: raw.ready_for_training == null ? undefined : Boolean(raw.ready_for_training),
     createdBy: (raw.created_by as string | null) ?? null,
     errorMessage: (raw.error_message as string | null) ?? null,
     createdAt: (raw.created_at as string | null) ?? null,

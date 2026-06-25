@@ -93,7 +93,10 @@ class AwsGpuProvider(GpuProvider):
         user_data = prov.build_user_data(
             provider=self.provider_name,
             worker_image=worker_image,
-            extra_env=prov.worker_bootstrap_env(purpose=request.purpose.value),
+            extra_env=prov.worker_bootstrap_env(
+                purpose=request.purpose.value,
+                provider=self.provider_name,
+            ),
         )
         params: dict[str, Any] = {
             "ImageId": ami_id,
@@ -161,6 +164,43 @@ class AwsGpuProvider(GpuProvider):
             if code not in {"InvalidInstanceID.NotFound", "InvalidInstanceID.Malformed"}:
                 raise GpuProviderError(f"AWS terminate_instances failed: {exc}") from exc
         logger.info("Terminated AWS EC2 instance %s", instance_id)
+
+    def list_instances(self, *, tag: str = "kaithi-gpu-worker") -> list[ProviderInstance]:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        ec2 = self._client()
+        try:
+            response = ec2.describe_instances(
+                Filters=[
+                    {"Name": "tag:kaithi-gpu-worker", "Values": ["true"]},
+                    {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped"]},
+                ]
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise GpuProviderError(f"AWS describe_instances failed: {exc}") from exc
+
+        instances: list[ProviderInstance] = []
+        for reservation in response.get("Reservations", []):
+            for inst in reservation.get("Instances", []):
+                instance_id = inst.get("InstanceId", "")
+                ec2_state = inst.get("State", {}).get("Name", "pending")
+                state = _STATE_MAP.get(ec2_state, ProviderState.PROVISIONING)
+                public_ip = inst.get("PublicIpAddress")
+                if ec2_state == "running" and public_ip:
+                    state = ProviderState.READY
+                instances.append(
+                    ProviderInstance(
+                        instance_id=instance_id,
+                        provider=self.provider_name,
+                        region=inst.get("Placement", {}).get("AvailabilityZone", self.creds.region or ""),
+                        instance_type=inst.get("InstanceType", ""),
+                        state=state,
+                        public_ip=public_ip,
+                        private_ip=inst.get("PrivateIpAddress"),
+                        raw={"ec2_state": ec2_state},
+                    )
+                )
+        return instances
 
     def get_status(self, instance_id: str) -> ProviderInstance:
         from botocore.exceptions import ClientError

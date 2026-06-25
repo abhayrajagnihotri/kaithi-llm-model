@@ -19,6 +19,8 @@ function mapDataset(raw: Record<string, unknown>): DatasetEntry {
     fileType: String(raw.file_type),
     language: String(raw.language),
     status: raw.status as DatasetEntry["status"],
+    uploadStatus: (raw.upload_status as DatasetEntry["uploadStatus"]) ?? null,
+    score: typeof raw.score === "number" ? raw.score : null,
     validationScore:
       typeof raw.validation_score === "number" ? raw.validation_score : null,
     errorMessage:

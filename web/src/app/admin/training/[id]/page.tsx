@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { AdminShell } from "@/components/layout/AdminShell";
@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
-import { fetchTrainingJob } from "@/lib/api/training-client";
+import { fetchTrainingJob, downloadTrainingModel } from "@/lib/api/training-client";
 import type { TrainingJobDetail } from "@/types/training";
 
 export default function TrainingJobDetailPage({
@@ -66,8 +66,22 @@ export default function TrainingJobDetailPage({
             </Button>
           </Link>
           <Badge variant={job.status === "COMPLETED" ? "approved" : job.status === "FAILED" ? "rejected" : "pending"}>
-            {job.status}
+            {job.displayStatus ?? job.status}
           </Badge>
+          {job.status === "COMPLETED" ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                downloadTrainingModel(job.jobId)
+                  .then((url) => window.open(url, "_blank", "noopener,noreferrer"))
+                  .catch((error) => toast.error(error instanceof Error ? error.message : "Download failed."))
+              }
+            >
+              <Download className="h-4 w-4" />
+              Download model
+            </Button>
+          ) : null}
         </div>
 
         <Card>
@@ -91,8 +105,16 @@ export default function TrainingJobDetailPage({
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-slate-500 dark:text-slate-400">Training type</dt>
-                <dd className="text-lg font-semibold">{job.trainingType ?? "—"}</dd>
+                <dt className="text-sm text-slate-500 dark:text-slate-400">GPU utilization</dt>
+                <dd className="text-lg font-semibold">
+                  {job.gpuUtilizationPct != null ? `${job.gpuUtilizationPct.toFixed(0)}%` : "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-sm text-slate-500 dark:text-slate-400">GPU memory</dt>
+                <dd className="text-lg font-semibold">
+                  {job.memoryUsedMb != null ? `${job.memoryUsedMb.toFixed(0)} MB` : "—"}
+                </dd>
               </div>
               <div>
                 <dt className="text-sm text-slate-500 dark:text-slate-400">Records</dt>

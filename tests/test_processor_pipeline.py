@@ -54,10 +54,12 @@ def test_valid_pair_becomes_ready(db_session, temp_storage_root):
         db_session, data=record.encode("utf-8"), file_name="pair.json", file_type="application/json"
     )
 
-    result = DatasetProcessor().process(db_session, dataset, validation_score=1.0)
+    result = DatasetProcessor().process(db_session, dataset)
 
     assert result.success is True
     assert dataset.status == DatasetStatus.READY_FOR_TRAINING
+    assert dataset.upload_status == "SUCCESS"
+    assert dataset.score is not None and dataset.score > 0
     assert dataset.processing_status == ProcessingStatus.COMPLETED.value
     assert dataset.validation_status == "valid"
     assert dataset.quality_score and dataset.quality_score >= 90
@@ -70,10 +72,12 @@ def test_invalid_unicode_rejected(db_session, temp_storage_root):
         db_session, data=record.encode("utf-8"), file_name="bad.json", file_type="application/json"
     )
 
-    result = DatasetProcessor().process(db_session, dataset, validation_score=1.0)
+    result = DatasetProcessor().process(db_session, dataset)
 
     assert result.success is False
-    assert dataset.quality_score is not None
+    DatasetProcessor().mark_failed(db_session, dataset, error_message=result.error_message or "failed")
+    assert dataset.score == 0.0
+    assert dataset.upload_status == "FAILED"
 
 
 def test_empty_hindi_field_rejected(db_session, temp_storage_root):
@@ -86,7 +90,7 @@ def test_empty_hindi_field_rejected(db_session, temp_storage_root):
         hindi_text=None,
     )
 
-    result = DatasetProcessor().process(db_session, dataset, validation_score=1.0)
+    result = DatasetProcessor().process(db_session, dataset)
 
     assert result.success is False
 
@@ -96,13 +100,13 @@ def test_duplicate_dataset_skipped(db_session, temp_storage_root):
     first = _make_uploaded_dataset(
         db_session, data=record.encode("utf-8"), file_name="a.json", file_type="application/json"
     )
-    DatasetProcessor().process(db_session, first, validation_score=1.0)
+    DatasetProcessor().process(db_session, first)
     assert first.status == DatasetStatus.READY_FOR_TRAINING
 
     second = _make_uploaded_dataset(
         db_session, data=record.encode("utf-8"), file_name="b.json", file_type="application/json"
     )
-    result = DatasetProcessor().process(db_session, second, validation_score=1.0)
+    result = DatasetProcessor().process(db_session, second)
 
     assert result.success is False
     assert "duplicate" in (result.error_message or "").lower()
@@ -118,7 +122,7 @@ def test_large_jsonl_file_processing(db_session, temp_storage_root):
         db_session, data=data, file_name="big.jsonl", file_type="application/x-ndjson"
     )
 
-    result = DatasetProcessor().process(db_session, dataset, validation_score=1.0)
+    result = DatasetProcessor().process(db_session, dataset)
 
     assert result.success is True
     report = json.loads(dataset.metadata_json)["pipeline_report"]
@@ -136,7 +140,9 @@ def test_image_upload_uses_metadata_pair(db_session, temp_storage_root):
         hindi_text=HINDI,
     )
 
-    result = DatasetProcessor().process(db_session, dataset, validation_score=1.0)
+    result = DatasetProcessor().process(db_session, dataset)
 
     assert result.success is True
     assert dataset.status == DatasetStatus.READY_FOR_TRAINING
+    assert dataset.upload_status == "SUCCESS"
+    assert dataset.score is not None and dataset.score > 0

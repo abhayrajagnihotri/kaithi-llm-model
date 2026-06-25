@@ -38,11 +38,24 @@ class DigitalOceanGpuProvider(GpuProvider):
             "Content-Type": "application/json",
         }
 
-    def _request(self, method: str, path: str, *, json_body: dict | None = None) -> dict:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict | None = None,
+        params: dict | None = None,
+    ) -> dict:
         url = f"{_DO_API}{path}"
         try:
             with httpx.Client(timeout=60.0) as client:
-                response = client.request(method, url, headers=self._headers(), json=json_body)
+                response = client.request(
+                    method,
+                    url,
+                    headers=self._headers(),
+                    json=json_body,
+                    params=params,
+                )
         except httpx.HTTPError as exc:
             raise GpuProviderError(f"DigitalOcean request failed: {exc}") from exc
         if response.status_code >= 400:
@@ -94,7 +107,10 @@ class DigitalOceanGpuProvider(GpuProvider):
             "user_data": prov.build_user_data(
                 provider=self.provider_name,
                 worker_image=worker_image,
-                extra_env=prov.worker_bootstrap_env(purpose=request.purpose.value),
+                extra_env=prov.worker_bootstrap_env(
+                    purpose=request.purpose.value,
+                    provider=self.provider_name,
+                ),
                 use_cloud_config=True,
             ),
         }
@@ -102,6 +118,24 @@ class DigitalOceanGpuProvider(GpuProvider):
         if not droplet:
             raise GpuProviderError("DigitalOcean droplet creation returned no droplet.")
         return self._to_instance(droplet, gpu_name=request.gpu_name)
+
+    def list_instances(self, *, tag: str = "kaithi-gpu-worker") -> list[ProviderInstance]:
+        instances: list[ProviderInstance] = []
+        page = 1
+        while True:
+            payload = self._request(
+                "GET",
+                "/droplets",
+                params={"tag_name": tag, "per_page": 200, "page": page},
+            )
+            droplets = payload.get("droplets") or []
+            for droplet in droplets:
+                instances.append(self._to_instance(droplet))
+            links = payload.get("links") or {}
+            if not links.get("pages", {}).get("next"):
+                break
+            page += 1
+        return instances
 
     def start_instance(self, instance_id: str) -> None:
         self._action(instance_id, "power_on")

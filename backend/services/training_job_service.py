@@ -63,7 +63,14 @@ class TrainingJobService:
         if self._has_active_job(db):
             raise TrainingJobError("Another training job is already active.")
 
-        self._validate_gpu_instance(db, gpu_instance_id)
+        from backend.services.training_preflight import TrainingPreflightService
+
+        TrainingPreflightService().validate_start(
+            db,
+            version=version,
+            gpu_instance_id=gpu_instance_id,
+            created_by=created_by,
+        )
 
         fine_tune = FineTuneConfig.from_dict(training_config)
         job = self._create_job_record(
@@ -115,12 +122,19 @@ class TrainingJobService:
         logger.info("Created training job %s for dataset version %s", job.job_id, version.version)
         return job
 
-    def list_jobs(self, db: Session, limit: int = 50) -> list[TrainingJob]:
-        return list(
-            db.scalars(
-                select(TrainingJob).order_by(TrainingJob.created_at.desc()).limit(limit)
-            )
-        )
+    def list_jobs(
+        self, db: Session, *, limit: int = 50, created_by: str | None = None
+    ) -> list[TrainingJob]:
+        query = select(TrainingJob).order_by(TrainingJob.created_at.desc()).limit(limit)
+        if created_by:
+            query = query.where(TrainingJob.created_by == created_by)
+        return list(db.scalars(query))
+
+    def assert_job_access(self, job: TrainingJob, user_id: str, *, is_admin: bool) -> None:
+        if is_admin:
+            return
+        if job.created_by and job.created_by != user_id:
+            raise TrainingJobError("You do not have access to this training job.")
 
     def get_job(self, db: Session, job_id: str) -> TrainingJob | None:
         return db.get(TrainingJob, job_id) or db.scalar(
@@ -216,17 +230,47 @@ class TrainingJobService:
         job = self.get_job(db, job_id)
         if job is None:
             raise TrainingJobError("Training job not found.")
-        if job.status != TrainingJobStatus.PAUSED:
-            raise TrainingJobError(
-                f"Only paused jobs can be resumed (status={job.status.value})."
-            )
-        job.status = TrainingJobStatus.TRAINING_RUNNING
-        job.paused_at = None
-        self._append_log(job, "Training resumed by admin.")
-        db.commit()
-        db.refresh(job)
-        self._dispatch_gpu_training(job.id)
-        return job
+        if job.status == TrainingJobStatus.PAUSED:
+            job.status = TrainingJobStatus.TRAINING_RUNNING
+            job.paused_at = None
+            self._append_log(job, "Training resumed by admin.")
+            db.commit()
+            db.refresh(job)
+            self._dispatch_gpu_training(job.id)
+            return job
+
+        if job.status == TrainingJobStatus.FAILED and job.checkpoint_path:
+            job.status = TrainingJobStatus.CREATED
+            job.error_message = None
+            job.failure_reason = None
+            job.last_error = None
+            job.completed_at = None
+            self._append_log(job, "Training resumed from checkpoint.")
+            db.commit()
+            db.refresh(job)
+            self._dispatch_gpu_training(job.id)
+            return job
+
+        raise TrainingJobError(
+            f"Only paused jobs or failed jobs with a checkpoint can be resumed "
+            f"(status={job.status.value})."
+        )
+
+    def get_model_download_url(self, db: Session, job_id: str, *, expires_in: int = 3600) -> str:
+        job = self.get_job(db, job_id)
+        if job is None:
+            raise TrainingJobError("Training job not found.")
+        storage_path = job.output_model_path or job.checkpoint_path
+        if not storage_path:
+            raise TrainingJobError("Training job has no uploaded model artifact.")
+        if job.status != TrainingJobStatus.COMPLETED:
+            raise TrainingJobError("Model download is available only for completed jobs.")
+        from backend.services.storage import StorageError, get_storage_service
+
+        try:
+            return get_storage_service().generate_presigned_url(storage_path, expires_in=expires_in)
+        except StorageError as exc:
+            raise TrainingJobError(f"Failed to generate download URL: {exc}") from exc
 
     def get_training_logs(self, db: Session, job_id: str) -> str:
         job = self.get_job(db, job_id)

@@ -25,6 +25,7 @@ class GpuCatalog(Base):
     )
     gpu_name: Mapped[str] = mapped_column(String(128), nullable=False)
     instance_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    external_sku_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     vram_gb: Mapped[float] = mapped_column(Float, nullable=False)
     cpu_cores: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
     ram_gb: Mapped[float] = mapped_column(Float, nullable=False, default=16.0)
@@ -32,6 +33,7 @@ class GpuCatalog(Base):
     hourly_cost: Mapped[float] = mapped_column(Float, nullable=False)
     availability: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     metadata_json: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

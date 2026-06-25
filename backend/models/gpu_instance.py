@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, Enum, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.models.database import Base
@@ -57,6 +57,25 @@ class GpuPurpose(str, enum.Enum):
     INFERENCE = "INFERENCE"
 
 
+class GpuBootstrapStatus(str, enum.Enum):
+    """Post-provision environment preparation states."""
+
+    CREATED = "CREATED"
+    BOOTSTRAPPING = "BOOTSTRAPPING"
+    INSTALLING_DRIVER = "INSTALLING_DRIVER"
+    INSTALLING_DOCKER = "INSTALLING_DOCKER"
+    VERIFYING_GPU = "VERIFYING_GPU"
+    READY = "READY"
+    FAILED = "FAILED"
+
+
+class GpuHealthStatus(str, enum.Enum):
+    HEALTHY = "HEALTHY"
+    WARNING = "WARNING"
+    FAILED = "FAILED"
+    UNKNOWN = "UNKNOWN"
+
+
 def _new_id() -> str:
     return str(uuid.uuid4())
 
@@ -93,6 +112,38 @@ class GpuInstanceRecord(Base):
     training_job_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    bootstrap_status: Mapped[Optional[GpuBootstrapStatus]] = mapped_column(
+        Enum(GpuBootstrapStatus, name="gpu_bootstrap_status_enum", native_enum=True),
+        nullable=True,
+        index=True,
+    )
+    bootstrap_step: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    bootstrap_logs: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_health_check: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    gpu_ready_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    provider_status_raw: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    health_status: Mapped[Optional[GpuHealthStatus]] = mapped_column(
+        Enum(GpuHealthStatus, name="gpu_health_status_enum", native_enum=True),
+        nullable=True,
+        index=True,
+    )
+    destroy_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_idle_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

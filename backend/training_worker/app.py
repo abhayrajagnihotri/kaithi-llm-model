@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from typing import Any
 
@@ -23,19 +24,39 @@ class TrainingStartRequest(BaseModel):
     model: str
     dataset: dict[str, Any] = Field(default_factory=dict)
     training_config: dict[str, Any] = Field(default_factory=dict)
+    worker_env: dict[str, str] = Field(default_factory=dict)
+
+
+def _apply_worker_env(worker_env: dict[str, str]) -> None:
+    for key, value in worker_env.items():
+        if value:
+            os.environ[key] = value
+
+
+@app.get("/health")
+def health() -> dict[str, Any]:
+    required = ("SPACE_BUCKET", "DATASET_PATH", "MODEL_OUTPUT_PATH")
+    missing = [key for key in required if not os.environ.get(key)]
+    status = "ok" if not missing else "degraded"
+    return {
+        "status": status,
+        "service": "kaithi-training-worker",
+        "missing_env": missing,
+    }
 
 
 class TrainingStopRequest(BaseModel):
     job_id: str
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "service": "kaithi-training-worker"}
-
-
 @app.post("/training/start")
 def start_training(payload: TrainingStartRequest) -> dict[str, Any]:
+    if payload.worker_env:
+        _apply_worker_env(payload.worker_env)
+    if payload.training_config:
+        os.environ["TRAINING_CONFIG"] = json.dumps(payload.training_config)
+    if payload.model:
+        os.environ["MODEL_NAME"] = payload.model
     with _lock:
         if payload.job_id in _active_jobs and _active_jobs[payload.job_id].get("running"):
             raise HTTPException(status_code=409, detail="Job already running.")

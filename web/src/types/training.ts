@@ -24,6 +24,7 @@ export interface TrainingConfig {
   loraDropout?: number;
   useQlora?: boolean;
   baseModel?: string;
+  checkpointFrequency?: number;
 }
 
 export interface TrainingJob {
@@ -40,6 +41,15 @@ export interface TrainingJob {
   accuracyScore: number | null;
   createdBy: string | null;
   checkpointPath: string | null;
+  modelOutputPath: string | null;
+  gpuInstanceId: string | null;
+  displayStatus: string | null;
+  failureReason: string | null;
+  retryCount: number | null;
+  lastError: string | null;
+  gpuUtilizationPct: number | null;
+  memoryUsedMb: number | null;
+  durationSeconds: number | null;
   currentStep: number | null;
   totalSteps: number | null;
   currentEpoch: number | null;

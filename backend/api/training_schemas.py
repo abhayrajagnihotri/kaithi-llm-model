@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
 from backend.models.training_job import TrainingJob
+from backend.services.training_preflight import training_display_status
 
 
 class TrainingJobItem(BaseModel):
@@ -17,6 +18,7 @@ class TrainingJobItem(BaseModel):
     dataset_version: str
     dataset_version_id: Optional[str] = None
     status: str
+    display_status: Optional[str] = None
     progress: float
     model_version: str
     model_name: Optional[str] = None
@@ -24,6 +26,8 @@ class TrainingJobItem(BaseModel):
     accuracy_score: Optional[float] = None
     created_by: Optional[str] = None
     checkpoint_path: Optional[str] = None
+    model_output_path: Optional[str] = None
+    gpu_instance_id: Optional[str] = None
     current_step: Optional[int] = None
     total_steps: Optional[int] = None
     current_epoch: Optional[int] = None
@@ -40,6 +44,12 @@ class TrainingJobItem(BaseModel):
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     error_message: Optional[str] = None
+    failure_reason: Optional[str] = None
+    retry_count: Optional[int] = None
+    last_error: Optional[str] = None
+    gpu_utilization_pct: Optional[float] = None
+    memory_used_mb: Optional[float] = None
+    duration_seconds: Optional[float] = None
 
 
 class TrainingJobDetailItem(TrainingJobItem):
@@ -79,6 +89,7 @@ class TrainingConfigInput(BaseModel):
     lora_dropout: Optional[float] = Field(default=None, ge=0, le=1)
     use_qlora: Optional[bool] = None
     base_model: Optional[str] = Field(default=None, max_length=256)
+    checkpoint_frequency: Optional[int] = Field(default=None, ge=1, le=10000)
 
 
 class TrainingStartRequest(BaseModel):
@@ -125,6 +136,46 @@ class TrainingJobCreateResponse(BaseModel):
     job: TrainingJobItem
 
 
+class TrainingLogsResponse(BaseModel):
+    success: bool = True
+    job_id: str
+    logs: str
+
+
+class TrainingCheckpointItem(BaseModel):
+    id: str
+    training_job_id: str
+    path: str
+    step: int
+    epoch: Optional[int] = None
+    loss: Optional[float] = None
+    created_at: Optional[str] = None
+
+
+class TrainingCheckpointListResponse(BaseModel):
+    success: bool = True
+    checkpoints: list[TrainingCheckpointItem] = Field(default_factory=list)
+
+
+class TrainingModelDownloadResponse(BaseModel):
+    success: bool = True
+    job_id: str
+    download_url: str
+    expires_in: int
+
+
+def _job_duration_seconds(job: TrainingJob) -> float | None:
+    if not job.started_at:
+        return None
+    start = job.started_at
+    end = job.completed_at or datetime.now(timezone.utc)
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    return max(0.0, (end - start).total_seconds())
+
+
 def job_to_item(job: TrainingJob) -> TrainingJobItem:
     return TrainingJobItem(
         id=job.id,
@@ -133,6 +184,7 @@ def job_to_item(job: TrainingJob) -> TrainingJobItem:
         dataset_version=job.dataset_version,
         dataset_version_id=getattr(job, "dataset_version_id", None),
         status=job.status.value,
+        display_status=training_display_status(job.status.value),
         progress=job.progress,
         model_version=job.model_version,
         model_name=getattr(job, "model_name", None),
@@ -140,6 +192,7 @@ def job_to_item(job: TrainingJob) -> TrainingJobItem:
         accuracy_score=job.accuracy_score,
         created_by=getattr(job, "created_by", None),
         checkpoint_path=getattr(job, "checkpoint_path", None),
+        model_output_path=getattr(job, "output_model_path", None),
         current_step=getattr(job, "current_step", None),
         total_steps=getattr(job, "total_steps", None),
         current_epoch=getattr(job, "current_epoch", None),
@@ -147,6 +200,7 @@ def job_to_item(job: TrainingJob) -> TrainingJobItem:
         gpu_config_id=getattr(job, "gpu_config_id", None),
         cloud_provider_id=getattr(job, "cloud_provider_id", None),
         gpu_catalog_id=getattr(job, "gpu_catalog_id", None),
+        gpu_instance_id=getattr(job, "gpu_instance_id", None),
         provider=getattr(job, "provider", None),
         gpu_type=getattr(job, "gpu_type", None),
         estimated_cost_usd=getattr(job, "estimated_cost_usd", None),
@@ -156,6 +210,12 @@ def job_to_item(job: TrainingJob) -> TrainingJobItem:
         started_at=job.started_at,
         completed_at=job.completed_at,
         error_message=job.error_message,
+        failure_reason=getattr(job, "failure_reason", None),
+        retry_count=getattr(job, "retry_count", None),
+        last_error=getattr(job, "last_error", None),
+        gpu_utilization_pct=getattr(job, "gpu_utilization_pct", None),
+        memory_used_mb=getattr(job, "memory_used_mb", None),
+        duration_seconds=_job_duration_seconds(job),
     )
 
 

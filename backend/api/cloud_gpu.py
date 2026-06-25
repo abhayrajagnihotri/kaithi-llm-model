@@ -9,8 +9,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.api.auth import AuthUser, require_admin
+from backend.gpu.services.digitalocean_api import DigitalOceanApiClient
+from backend.gpu.services.digitalocean_catalog_sync import DigitalOceanCatalogSyncService
+from backend.gpu.services.spawn_preflight import validate_digitalocean_ssh_key
 from backend.models.database import get_db
 from backend.services.admin_audit_service import AdminAuditService
+from backend.services.cloud_provider_credentials import (
+    decrypt_credentials_blob,
+    provider_record_is_configured,
+)
 from backend.services.cloud_provider_service import CloudProviderService
 
 router = APIRouter(prefix="/admin/cloud", tags=["Admin Cloud GPU"])
@@ -43,6 +50,26 @@ class CostEstimateResponse(BaseModel):
     estimated_cost: float
     gpu_name: str
     provider_name: str
+
+
+class CatalogSyncResponse(BaseModel):
+    success: bool = True
+    result: dict[str, Any] = Field(default_factory=dict)
+    gpus: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class GpuRegionsResponse(BaseModel):
+    success: bool = True
+    provider: str
+    regions: list[dict[str, Any]] = Field(default_factory=list)
+    sizes: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SshKeyValidateResponse(BaseModel):
+    success: bool = True
+    ok: bool
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.get("/providers", response_model=CloudProviderListResponse)
@@ -93,6 +120,123 @@ def list_gpu_catalog(
     service = CloudProviderService()
     gpus = service.list_gpu_catalog(db, provider_name=provider) or []
     return GpuCatalogResponse(gpus=gpus)
+
+
+@router.post("/gpu-catalog/sync", response_model=CatalogSyncResponse)
+def sync_gpu_catalog(
+    provider: str = "digitalocean",
+    request: Request = ...,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CatalogSyncResponse:
+    name = provider.strip().lower()
+    if name != "digitalocean":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Catalog sync is currently supported for DigitalOcean only.",
+        )
+
+    service = CloudProviderService()
+    provider_record = service.get_provider_by_name(db, name)
+    if provider_record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found.")
+
+    if not provider_record_is_configured(
+        name,
+        encrypted_credentials=provider_record.encrypted_credentials,
+        configuration_raw=provider_record.configuration,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="DigitalOcean credentials not configured.",
+        )
+
+    try:
+        result = DigitalOceanCatalogSyncService().sync(db, provider_record=provider_record)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    AdminAuditService().log_action(
+        db,
+        admin_user_id=admin.id,
+        action="cloud.gpu_catalog.sync",
+        resource_type="cloud_provider",
+        resource_id=name,
+        ip_address=request.client.host if request and request.client else None,
+    )
+    gpus = service.list_gpu_catalog(db, provider_name=name) or []
+    return CatalogSyncResponse(result=result, gpus=gpus)
+
+
+@router.get("/gpu-regions", response_model=GpuRegionsResponse)
+def list_gpu_regions(
+    provider: str = "digitalocean",
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GpuRegionsResponse:
+    name = provider.strip().lower()
+    if name != "digitalocean":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Region availability is currently supported for DigitalOcean only.",
+        )
+
+    service = CloudProviderService()
+    provider_record = service.get_provider_by_name(db, name)
+    if provider_record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found.")
+
+    if not provider_record_is_configured(
+        name,
+        encrypted_credentials=provider_record.encrypted_credentials,
+        configuration_raw=provider_record.configuration,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="DigitalOcean credentials not configured.",
+        )
+
+    credentials = decrypt_credentials_blob(provider_record.encrypted_credentials)
+    api_token = credentials.get("api_token") or credentials.get("do_token") or ""
+    try:
+        payload = DigitalOceanApiClient(api_token).regions_with_gpu_availability()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="DigitalOcean credentials invalid.",
+        ) from exc
+
+    return GpuRegionsResponse(
+        provider=name,
+        regions=payload.get("regions") or [],
+        sizes=payload.get("sizes") or [],
+    )
+
+
+@router.post("/providers/digitalocean/validate-ssh-key", response_model=SshKeyValidateResponse)
+def validate_digitalocean_ssh_key_endpoint(
+    request: Request,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SshKeyValidateResponse:
+    try:
+        result = validate_digitalocean_ssh_key(db)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    AdminAuditService().log_action(
+        db,
+        admin_user_id=admin.id,
+        action="cloud.provider.validate_ssh_key",
+        resource_type="cloud_provider",
+        resource_id="digitalocean",
+        ip_address=request.client.host if request.client else None,
+    )
+    return SshKeyValidateResponse(
+        ok=bool(result.get("ok")),
+        message=str(result.get("message") or ""),
+        details=result.get("details") or {},
+    )
 
 
 @router.get("/instances", response_model=GpuInstancesResponse)

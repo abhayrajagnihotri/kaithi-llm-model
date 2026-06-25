@@ -124,7 +124,7 @@ class ModelRegistryService:
         entry.checkpoint_path = job.checkpoint_path or job.output_model_path
         entry.gpu_used = gpu_used
         entry.training_logs = job.training_logs
-        entry.training_status = "Completed" if job.status.value == "COMPLETED" else job.status.value
+        entry.training_status = "READY"
         entry.deployment_status = entry.status.value
         db.commit()
         db.refresh(entry)

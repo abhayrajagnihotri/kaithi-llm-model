@@ -13,13 +13,40 @@ export interface CloudGpuCatalogEntry {
   providerName: string;
   gpuName: string;
   instanceType: string;
+  externalSkuId?: string | null;
   vramGb: number;
   cpuCores: number;
   ramGb: number;
   region: string;
   hourlyCost: number;
   availability: boolean;
+  lastSyncedAt?: string | null;
   metadata: Record<string, string>;
+}
+
+export interface GpuRegionAvailability {
+  slug: string;
+  name: string;
+  available: boolean;
+  gpuSizes: string[];
+}
+
+export interface GpuSizeAvailability {
+  externalSkuId: string;
+  instanceType: string;
+  gpuName: string;
+  vramGb: number;
+  cpuCores: number;
+  ramGb: number;
+  hourlyCost: number;
+  regions: string[];
+  description?: string;
+}
+
+export interface SshKeyValidationResult {
+  ok: boolean;
+  message: string;
+  details: Record<string, unknown>;
 }
 
 export interface GpuInstance {
@@ -28,6 +55,7 @@ export interface GpuInstance {
   purpose?: string | null;
   provider: string;
   providerId?: string | null;
+  providerInstanceId?: string | null;
   catalogId?: string | null;
   instanceId: string;
   gpuType: string;
@@ -35,13 +63,48 @@ export interface GpuInstance {
   region: string | null;
   hourlyCost: number | null;
   status: string;
+  bootstrapStatus?: string | null;
+  bootstrapStep?: string | null;
+  bootstrapProgress?: number;
+  gpuReadyAt?: string | null;
+  lastHealthCheck?: string | null;
+  lastSyncedAt?: string | null;
+  healthStatus?: string | null;
+  displayStatus?: string | null;
+  runningTimeDisplay?: string;
+  estimatedCost?: number;
+  destroyReason?: string | null;
+  destroyedAt?: string | null;
+  failureReason?: string | null;
   gpuDetails?: Record<string, unknown>;
   trainingJobId: string | null;
+  readyForTraining?: boolean;
   createdBy?: string | null;
   errorMessage?: string | null;
   createdAt: string | null;
   updatedAt?: string | null;
   terminatedAt: string | null;
+}
+
+export interface GpuHealth {
+  status: string;
+  gpu?: string;
+  cuda?: boolean;
+  docker?: boolean;
+  worker?: boolean;
+  ssh?: boolean;
+  bootstrapStatus?: string | null;
+  bootstrapStep?: string | null;
+  bootstrapProgress?: number;
+  message?: string;
+  checkedAt?: string;
+}
+
+export interface BootstrapLogEntry {
+  ts?: string;
+  step?: string;
+  level?: string;
+  message?: string;
 }
 
 export interface GpuLifecycleProvider {

@@ -2,12 +2,17 @@
 
     POST   /api/gpu/create
     GET    /api/gpu/list
+    GET    /api/gpu/instances
     GET    /api/gpu/{id}
     POST   /api/gpu/{id}/start
     POST   /api/gpu/{id}/stop
     POST   /api/gpu/{id}/restart
+    POST   /api/gpu/{id}/sync
     DELETE /api/gpu/{id}
     GET    /api/gpu/{id}/metrics
+    GET    /api/gpu/{id}/health
+    GET    /api/gpu/{id}/bootstrap/logs
+    POST   /api/gpu/{id}/bootstrap/retry
     GET    /api/gpu/providers          (supported + configured providers)
 """
 
@@ -24,9 +29,9 @@ from backend.api.auth import AuthUser, require_admin
 from backend.gpu.domain import GpuProviderError
 from backend.gpu.providers.factory import (
     create_provider,
-    is_provider_configured,
     supported_providers,
 )
+from backend.gpu.services.spawn_preflight import validate_gpu_spawn
 from backend.gpu.services.gpu_manager import (
     GpuManager,
     GpuManagerError,
@@ -36,6 +41,8 @@ from backend.models.cloud_provider import CloudProvider
 from backend.models.database import get_db
 from backend.models.gpu_instance import GpuPurpose
 from backend.services.admin_audit_service import AdminAuditService
+from backend.services.cloud_provider_credentials import provider_record_is_configured
+from backend.services.cloud_provider_service import CloudProviderService
 
 router = APIRouter(prefix="/gpu", tags=["GPU Lifecycle"])
 
@@ -67,6 +74,22 @@ class GpuMetricsResponse(BaseModel):
     metrics: dict[str, Any]
 
 
+class GpuHealthResponse(BaseModel):
+    success: bool = True
+    health: dict[str, Any]
+
+
+class BootstrapLogsResponse(BaseModel):
+    success: bool = True
+    logs: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class GpuSyncResponse(BaseModel):
+    success: bool = True
+    result: dict[str, Any] = Field(default_factory=dict)
+    instance: dict[str, Any] = Field(default_factory=dict)
+
+
 class ProvidersResponse(BaseModel):
     success: bool = True
     providers: list[dict[str, Any]] = Field(default_factory=list)
@@ -93,13 +116,25 @@ def _audit(db: Session, admin: AuthUser, request: Request, action: str, resource
 @router.get("/providers", response_model=ProvidersResponse)
 def list_providers(
     _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
 ) -> ProvidersResponse:
-    return ProvidersResponse(
-        providers=[
-            {"provider": name, "configured": is_provider_configured(name)}
-            for name in supported_providers()
-        ]
-    )
+    CloudProviderService().ensure_providers(db)
+    providers: list[dict[str, Any]] = []
+    for name in supported_providers():
+        record = db.scalar(
+            select(CloudProvider).where(CloudProvider.provider_name == name)
+        )
+        configured = (
+            provider_record_is_configured(
+                name,
+                encrypted_credentials=record.encrypted_credentials,
+                configuration_raw=record.configuration,
+            )
+            if record is not None
+            else False
+        )
+        providers.append({"provider": name, "configured": configured})
+    return ProvidersResponse(providers=providers)
 
 
 @router.post("/providers/{provider}/validate", response_model=ValidateResponse)
@@ -149,6 +184,16 @@ def list_gpus(
     )
 
 
+@router.get("/instances", response_model=GpuListResponse)
+def list_gpu_instances(
+    include_terminated: bool = False,
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GpuListResponse:
+    """List all GPU pool instances (alias of GET /api/gpu/list)."""
+    return list_gpus(include_terminated=include_terminated, _admin=_admin, db=db)
+
+
 @router.post("/create", response_model=GpuResponse, status_code=status.HTTP_201_CREATED)
 def create_gpu(
     payload: CreateGpuRequest,
@@ -157,6 +202,13 @@ def create_gpu(
     db: Session = Depends(get_db),
 ) -> GpuResponse:
     try:
+        validate_gpu_spawn(
+            db,
+            provider_name=payload.provider,
+            catalog_id=payload.catalog_id,
+            instance_type=payload.instance_type,
+            region=payload.region,
+        )
         instance = _manager.spawn(
             db,
             provider_name=payload.provider,
@@ -240,6 +292,28 @@ def delete_gpu(
     return GpuResponse(instance=instance)
 
 
+@router.post("/{instance_id}/sync", response_model=GpuSyncResponse)
+def sync_gpu(
+    instance_id: str,
+    request: Request,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GpuSyncResponse:
+    try:
+        result = _manager.sync_instance(db, instance_id)
+        instance = _manager.get_instance(db, instance_id)
+    except GpuNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except GpuProviderError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except GpuManagerError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    _audit(db, admin, request, "gpu.sync", instance_id)
+    return GpuSyncResponse(result=result, instance=instance)
+
+
 @router.get("/{instance_id}/metrics", response_model=GpuMetricsResponse)
 def gpu_metrics(
     instance_id: str,
@@ -251,6 +325,51 @@ def gpu_metrics(
     except GpuNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return GpuMetricsResponse(metrics=metrics)
+
+
+@router.get("/{instance_id}/health", response_model=GpuHealthResponse)
+def gpu_health(
+    instance_id: str,
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GpuHealthResponse:
+    try:
+        health = _manager.get_health(db, instance_id)
+    except GpuNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return GpuHealthResponse(health=health)
+
+
+@router.get("/{instance_id}/bootstrap/logs", response_model=BootstrapLogsResponse)
+def gpu_bootstrap_logs(
+    instance_id: str,
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> BootstrapLogsResponse:
+    try:
+        logs = _manager.get_bootstrap_logs(db, instance_id)
+    except GpuNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return BootstrapLogsResponse(logs=logs)
+
+
+@router.post("/{instance_id}/bootstrap/retry", response_model=GpuResponse)
+def retry_gpu_bootstrap(
+    instance_id: str,
+    request: Request,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GpuResponse:
+    try:
+        instance = _manager.retry_bootstrap(db, instance_id)
+    except GpuNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except GpuManagerError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    _audit(db, admin, request, "gpu.bootstrap.retry", instance_id)
+    return GpuResponse(instance=instance)
 
 
 def _run_action(db: Session, action) -> dict[str, Any]:

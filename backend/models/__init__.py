@@ -21,6 +21,7 @@ from backend.models.model_registry import (
     ModelRegistry,
     ModelRegistryStatus,
 )
+from backend.models.training_checkpoint import TrainingCheckpoint
 from backend.models.training_job import ACTIVE_TRAINING_STATUSES, TrainingJob, TrainingJobStatus
 
 __all__ = [
@@ -55,4 +56,5 @@ __all__ = [
     "ModelRegistryStatus",
     "TrainingJob",
     "TrainingJobStatus",
+    "TrainingCheckpoint",
 ]

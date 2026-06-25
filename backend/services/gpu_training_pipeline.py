@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -29,6 +30,11 @@ from backend.services.gpu_environment import detect_gpu
 from backend.services.lora_trainer import LoRATrainer
 from backend.services.model_registry_service import ModelRegistryService
 from backend.services.storage import FOLDER_MODELS, StorageError, get_storage_service, upload_directory
+from backend.services.training_checkpoint_service import TrainingCheckpointService
+from backend.services.training_dataset_validator import (
+    TrainingDatasetValidationError,
+    validate_training_splits,
+)
 from backend.services.training_lock import get_training_lock
 
 logger = logging.getLogger(__name__)
@@ -38,6 +44,7 @@ class GpuTrainingPipelineService:
     def __init__(self) -> None:
         self._trainer = LoRATrainer()
         self._registry = ModelRegistryService()
+        self._checkpoints = TrainingCheckpointService()
 
     def run(self, db: Session, job_db_id: str) -> dict:
         config = get_training_config()
@@ -53,7 +60,12 @@ class GpuTrainingPipelineService:
 
         fine_tune = self._resolve_config(job)
         gpu_info = detect_gpu(simulation_mode=config.simulation_mode)
-        work_dir = Path(tempfile.mkdtemp(prefix=f"kaithi-train-{job.job_id}-"))
+        work_dir = self._resolve_workspace(job)
+        cleanup_work_dir = work_dir is None
+        if work_dir is None:
+            work_dir = Path(tempfile.mkdtemp(prefix=f"kaithi-train-{job.job_id}-"))
+        dataset_dir = work_dir / "dataset"
+        dataset_dir.mkdir(parents=True, exist_ok=True)
 
         try:
             self._append_log(job, "GPU training pipeline started (admin-triggered).")
@@ -62,8 +74,13 @@ class GpuTrainingPipelineService:
             db.commit()
 
             version = self._load_dataset_version(db, job)
-            train_path, val_path = self._download_splits(version, work_dir)
-            job.dataset_snapshot_path = str(work_dir)
+            train_path, val_path = self._download_splits(version, dataset_dir)
+            try:
+                validate_training_splits(train_path, val_path)
+            except TrainingDatasetValidationError as exc:
+                return self._fail(db, job, str(exc), permanent=True)
+
+            job.dataset_snapshot_path = str(dataset_dir)
             self._append_log(
                 job,
                 f"Dataset downloaded: train={train_path.name}, val={val_path.name}",
@@ -79,7 +96,7 @@ class GpuTrainingPipelineService:
             )
             db.commit()
 
-            model_output = Path(config.training_output_root) / job.job_id / "checkpoint"
+            model_output = self._resolve_model_output(job, config.training_output_root)
             model_name = job.model_name or config.model_name
 
             def on_progress(step: int, total: int, message: str) -> None:
@@ -88,6 +105,15 @@ class GpuTrainingPipelineService:
                 pct = 20.0 + (50.0 * step / max(total, 1))
                 job.progress = min(pct, 70.0)
                 self._append_log(job, message)
+                if fine_tune.checkpoint_frequency > 0 and step % fine_tune.checkpoint_frequency == 0:
+                    self._maybe_record_checkpoint(
+                        db,
+                        job=job,
+                        model_name=model_name,
+                        local_dir=model_output,
+                        step=step,
+                        total=total,
+                    )
                 db.commit()
 
             self._set_status(job, TrainingJobStatus.TRAINING_RUNNING, 20.0)
@@ -156,9 +182,65 @@ class GpuTrainingPipelineService:
                 return self._fail(db, job, str(exc))
             raise
         finally:
-            shutil.rmtree(work_dir, ignore_errors=True)
+            if cleanup_work_dir:
+                shutil.rmtree(work_dir, ignore_errors=True)
 
     # ----------------------------------------------------------------- helpers
+
+    @staticmethod
+    def _resolve_workspace(job: TrainingJob) -> Path | None:
+        workspace = os.environ.get("TRAINING_WORKSPACE")
+        if workspace:
+            root = Path(workspace)
+            root.mkdir(parents=True, exist_ok=True)
+            return root
+        dataset_root = os.environ.get("DATASET_PATH")
+        if dataset_root:
+            return Path(dataset_root).parent
+        return None
+
+    @staticmethod
+    def _resolve_model_output(job: TrainingJob, default_root: str) -> Path:
+        output_root = os.environ.get("MODEL_OUTPUT_PATH")
+        if output_root:
+            out = Path(output_root) / job.job_id / "checkpoint"
+        else:
+            out = Path(default_root) / job.job_id / "checkpoint"
+        out.mkdir(parents=True, exist_ok=True)
+        return out
+
+    def _maybe_record_checkpoint(
+        self,
+        db: Session,
+        *,
+        job: TrainingJob,
+        model_name: str,
+        local_dir: Path,
+        step: int,
+        total: int,
+    ) -> None:
+        if not local_dir.exists():
+            return
+        checkpoint_name = f"checkpoint_{step:03d}"
+        storage_prefix = (
+            f"{FOLDER_MODELS}/{model_name}/{job.model_version}/checkpoints/{checkpoint_name}"
+        )
+        try:
+            storage_path = upload_directory(local_dir, storage_prefix)
+        except StorageError as exc:
+            self._append_log(job, f"Checkpoint upload skipped at step {step}: {exc}")
+            return
+
+        self._checkpoints.record(
+            db,
+            training_job_id=job.id,
+            path=storage_path,
+            step=step,
+            epoch=job.current_epoch,
+            loss=job.current_loss,
+        )
+        job.checkpoint_path = storage_path
+        self._append_log(job, f"Checkpoint saved at step {step}/{total}: {storage_path}")
 
     @staticmethod
     def _resolve_config(job: TrainingJob) -> FineTuneConfig:
@@ -215,11 +297,23 @@ class GpuTrainingPipelineService:
             job.started_at = datetime.now(timezone.utc)
 
     @staticmethod
-    def _fail(db: Session, job: TrainingJob, error: str) -> dict:
+    def _fail(
+        db: Session,
+        job: TrainingJob,
+        error: str,
+        *,
+        permanent: bool = False,
+    ) -> dict:
+        from backend.services.training_retry import is_retryable_training_failure
+
         GpuTrainingPipelineService._append_log(job, f"FAILED: {error}")
         job.status = TrainingJobStatus.FAILED
         job.error_message = error
+        job.failure_reason = error
+        job.last_error = error
+        if not permanent and is_retryable_training_failure(error):
+            job.retry_count = (job.retry_count or 0) + 1
         job.completed_at = datetime.now(timezone.utc)
         db.commit()
         get_training_lock().release(job.id)
-        return {"success": False, "job_id": job.id, "error": error}
+        return {"success": False, "job_id": job.id, "error": error, "retryable": not permanent}

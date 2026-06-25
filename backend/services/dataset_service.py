@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 
 from backend.config.settings import get_settings
-from backend.models.dataset import Dataset, DatasetStatus, ProcessingStatus
+from backend.models.dataset import Dataset, DatasetStatus, ProcessingStatus, UploadStatus
 from backend.services.pipeline import INSTRUCTION, generate_dataset
 from backend.services.storage import (
     FOLDER_UPLOADS,
@@ -180,6 +180,8 @@ class DatasetService:
             storage_provider=storage_provider,
             language=language,
             status=DatasetStatus.UPLOADED,
+            upload_status=UploadStatus.PENDING.value,
+            score=None,
             metadata_json=json.dumps(
                 {
                     "upload_mode": mode.value,

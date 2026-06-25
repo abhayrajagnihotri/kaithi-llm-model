@@ -32,6 +32,8 @@ class DatasetItem(BaseModel):
     file_size: int
     language: str
     status: str
+    upload_status: Optional[str] = None
+    score: Optional[float] = None
     validation_score: Optional[float] = None
     quality_score: Optional[float] = None
     processing_status: Optional[str] = None
@@ -193,6 +195,8 @@ def dataset_to_detail(dataset: Dataset) -> DatasetItem:
         file_size=dataset.file_size,
         language=dataset.language,
         status=dataset.status.value,
+        upload_status=getattr(dataset, "upload_status", None),
+        score=getattr(dataset, "score", None),
         validation_score=dataset.validation_score,
         quality_score=dataset.quality_score,
         processing_status=dataset.processing_status,

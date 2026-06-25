@@ -2,6 +2,9 @@ import type {
   CloudGpuCatalogEntry,
   CloudProvider,
   GpuInstance,
+  GpuRegionAvailability,
+  GpuSizeAvailability,
+  SshKeyValidationResult,
   TrainingCostEstimate,
 } from "@/types/cloud-gpu";
 
@@ -49,6 +52,46 @@ export async function fetchGpuCatalog(provider?: string): Promise<CloudGpuCatalo
   return (data.gpus ?? []).map(mapCatalogEntry);
 }
 
+export async function syncGpuCatalog(provider = "digitalocean"): Promise<CloudGpuCatalogEntry[]> {
+  const response = await fetch(
+    `/api/admin/cloud/gpu-catalog/sync?provider=${encodeURIComponent(provider)}`,
+    { method: "POST", credentials: "include" },
+  );
+  const data = await parse<{ gpus?: Record<string, unknown>[] }>(response);
+  return (data.gpus ?? []).map(mapCatalogEntry);
+}
+
+export async function fetchGpuRegions(provider = "digitalocean"): Promise<{
+  regions: GpuRegionAvailability[];
+  sizes: GpuSizeAvailability[];
+}> {
+  const response = await fetch(
+    `/api/admin/cloud/gpu-regions?provider=${encodeURIComponent(provider)}`,
+    { credentials: "include" },
+  );
+  const data = await parse<{
+    regions?: Record<string, unknown>[];
+    sizes?: Record<string, unknown>[];
+  }>(response);
+  return {
+    regions: (data.regions ?? []).map(mapRegion),
+    sizes: (data.sizes ?? []).map(mapSize),
+  };
+}
+
+export async function validateDigitalOceanSshKey(): Promise<SshKeyValidationResult> {
+  const response = await fetch("/api/admin/cloud/providers/digitalocean/validate-ssh-key", {
+    method: "POST",
+    credentials: "include",
+  });
+  const data = await parse<Record<string, unknown>>(response);
+  return {
+    ok: Boolean(data.ok),
+    message: String(data.message ?? ""),
+    details: (data.details as Record<string, unknown>) ?? {},
+  };
+}
+
 export async function fetchGpuInstances(): Promise<GpuInstance[]> {
   const response = await fetch("/api/admin/cloud/instances", { credentials: "include" });
   const data = await parse<{ instances?: Record<string, unknown>[] }>(response);
@@ -90,13 +133,38 @@ function mapCatalogEntry(raw: Record<string, unknown>): CloudGpuCatalogEntry {
     providerName: String(raw.provider_name),
     gpuName: String(raw.gpu_name),
     instanceType: String(raw.instance_type),
+    externalSkuId: (raw.external_sku_id as string | null) ?? null,
     vramGb: Number(raw.vram_gb),
     cpuCores: Number(raw.cpu_cores),
     ramGb: Number(raw.ram_gb),
     region: String(raw.region),
     hourlyCost: Number(raw.hourly_cost),
     availability: Boolean(raw.availability),
+    lastSyncedAt: (raw.last_synced_at as string | null) ?? null,
     metadata: (raw.metadata as Record<string, string>) ?? {},
+  };
+}
+
+function mapRegion(raw: Record<string, unknown>): GpuRegionAvailability {
+  return {
+    slug: String(raw.slug),
+    name: String(raw.name),
+    available: Boolean(raw.available),
+    gpuSizes: Array.isArray(raw.gpu_sizes) ? raw.gpu_sizes.map(String) : [],
+  };
+}
+
+function mapSize(raw: Record<string, unknown>): GpuSizeAvailability {
+  return {
+    externalSkuId: String(raw.external_sku_id ?? raw.instance_type),
+    instanceType: String(raw.instance_type),
+    gpuName: String(raw.gpu_name),
+    vramGb: Number(raw.vram_gb),
+    cpuCores: Number(raw.cpu_cores),
+    ramGb: Number(raw.ram_gb),
+    hourlyCost: Number(raw.hourly_cost),
+    regions: Array.isArray(raw.regions) ? raw.regions.map(String) : [],
+    description: raw.description != null ? String(raw.description) : undefined,
   };
 }
 

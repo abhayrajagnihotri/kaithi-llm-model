@@ -5,6 +5,8 @@ export type DatasetStatus =
   | "FAILED"
   | "USED_FOR_TRAINING";
 
+export type UploadStatus = "PENDING" | "SUCCESS" | "FAILED";
+
 export interface DatasetEntry {
   id: string;
   userId: string;
@@ -13,6 +15,8 @@ export interface DatasetEntry {
   fileType: string;
   language: string;
   status: DatasetStatus;
+  uploadStatus?: UploadStatus | null;
+  score?: number | null;
   validationScore?: number | null;
   errorMessage?: string | null;
   processingStage?: string | null;

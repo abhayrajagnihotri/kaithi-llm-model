@@ -26,6 +26,7 @@ class FineTuneConfig:
     gradient_accumulation_steps: int = 4
     warmup_ratio: float = 0.03
     weight_decay: float = 0.01
+    checkpoint_frequency: int = 100
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,6 +82,7 @@ def get_default_fine_tune_config() -> FineTuneConfig:
         lora_dropout=settings.lora_dropout,
         use_qlora=settings.use_qlora,
         gradient_accumulation_steps=settings.training_gradient_accumulation_steps,
+        checkpoint_frequency=settings.training_checkpoint_frequency,
     )
 
 

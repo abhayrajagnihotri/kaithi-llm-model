@@ -19,6 +19,17 @@ function mapJob(raw: Record<string, unknown>): TrainingJob {
     accuracyScore: raw.accuracy_score == null ? null : Number(raw.accuracy_score),
     createdBy: (raw.created_by as string | null) ?? null,
     checkpointPath: (raw.checkpoint_path as string | null) ?? null,
+    modelOutputPath: (raw.model_output_path as string | null) ?? null,
+    gpuInstanceId: (raw.gpu_instance_id as string | null) ?? null,
+    displayStatus: (raw.display_status as string | null) ?? null,
+    failureReason: (raw.failure_reason as string | null) ?? null,
+    retryCount: raw.retry_count == null ? null : Number(raw.retry_count),
+    lastError: (raw.last_error as string | null) ?? null,
+    gpuUtilizationPct:
+      raw.gpu_utilization_pct == null ? null : Number(raw.gpu_utilization_pct),
+    memoryUsedMb: raw.memory_used_mb == null ? null : Number(raw.memory_used_mb),
+    durationSeconds:
+      raw.duration_seconds == null ? null : Number(raw.duration_seconds),
     currentStep: raw.current_step == null ? null : Number(raw.current_step),
     totalSteps: raw.total_steps == null ? null : Number(raw.total_steps),
     currentEpoch: raw.current_epoch == null ? null : Number(raw.current_epoch),
@@ -103,6 +114,31 @@ export async function createTrainingJob(
   payload: StartTrainingPayload,
 ): Promise<TrainingJob> {
   return startModelTraining(payload);
+}
+
+export async function fetchTrainingJobLogs(id: string): Promise<string> {
+  const response = await fetch(`/api/admin/training/jobs/${id}/logs`, {
+    credentials: "include",
+  });
+  const data = await parse<{ logs: string }>(response);
+  return data.logs;
+}
+
+export async function downloadTrainingModel(id: string): Promise<string> {
+  const response = await fetch(`/api/admin/training/jobs/${id}/model/download`, {
+    credentials: "include",
+  });
+  const data = await parse<{ download_url: string }>(response);
+  return data.download_url;
+}
+
+export async function resumeTrainingJobApi(id: string): Promise<TrainingJob> {
+  const response = await fetch(`/api/admin/training/jobs/${id}/resume`, {
+    method: "POST",
+    credentials: "include",
+  });
+  const data = await parse<{ job: Record<string, unknown> }>(response);
+  return mapJob(data.job);
 }
 
 export async function cancelTrainingJob(id: string): Promise<TrainingJob> {

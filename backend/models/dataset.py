@@ -35,6 +35,14 @@ class ValidationStatus(str, enum.Enum):
     INVALID = "invalid"
 
 
+class UploadStatus(str, enum.Enum):
+    """Outcome of the full upload + processing pipeline."""
+
+    PENDING = "PENDING"
+    SUCCESS = "SUCCESS"
+    FAILED = "FAILED"
+
+
 def _new_id() -> str:
     return str(uuid.uuid4())
 
@@ -57,6 +65,14 @@ class Dataset(Base):
         index=True,
     )
     validation_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    upload_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=UploadStatus.PENDING.value,
+        server_default=UploadStatus.PENDING.value,
+        index=True,
+    )
+    score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     storage_provider: Mapped[str] = mapped_column(String(32), nullable=False, default="local")
     content_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -5,9 +5,11 @@ import {
   Activity,
   Cloud,
   Cpu,
+  FileText,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Square,
   Trash2,
@@ -21,32 +23,53 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
-import { fetchCloudProviders, fetchGpuCatalog } from "@/lib/api/cloud-gpu-client";
+import { fetchCloudProviders, fetchGpuCatalog, syncGpuCatalog, validateDigitalOceanSshKey } from "@/lib/api/cloud-gpu-client";
 import {
   createGpu,
   deleteGpu,
+  fetchBootstrapLogs,
+  gpuHealth,
   gpuMetrics,
   listGpus,
   restartGpu,
+  retryBootstrap,
   startGpu,
   stopGpu,
+  syncGpu,
   validateProvider,
 } from "@/lib/api/gpu-lifecycle-client";
 import type {
+  BootstrapLogEntry,
   CloudGpuCatalogEntry,
   CloudProvider,
+  GpuHealth,
   GpuInstance,
   GpuMetrics,
   GpuPurpose,
 } from "@/types/cloud-gpu";
 
 const TRANSITIONAL = new Set(["CREATING", "PROVISIONING", "BOOTING"]);
+const BOOTSTRAP_ACTIVE = new Set([
+  "CREATED",
+  "BOOTSTRAPPING",
+  "INSTALLING_DRIVER",
+  "INSTALLING_DOCKER",
+  "VERIFYING_GPU",
+]);
 const RUNNING_STATES = new Set(["READY", "RUNNING", "TRAINING"]);
 
 function statusVariant(status: string): "default" | "approved" | "rejected" | "secondary" {
   if (status === "READY") return "approved";
   if (status === "RUNNING" || status === "TRAINING") return "default";
   if (status === "FAILED") return "rejected";
+  if (status === "DESTROYED" || status === "TERMINATED") return "secondary";
+  return "secondary";
+}
+
+function healthVariant(health: string | null | undefined): "default" | "approved" | "rejected" | "secondary" {
+  if (health === "HEALTHY") return "approved";
+  if (health === "WARNING") return "default";
+  if (health === "FAILED") return "rejected";
   return "secondary";
 }
 
@@ -68,7 +91,13 @@ export default function AdminGpuPage() {
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [validatingProvider, setValidatingProvider] = useState<string | null>(null);
+  const [syncingCatalog, setSyncingCatalog] = useState(false);
+  const [validatingSshKey, setValidatingSshKey] = useState(false);
   const [metrics, setMetrics] = useState<Record<string, GpuMetrics>>({});
+  const [healthById, setHealthById] = useState<Record<string, GpuHealth>>({});
+  const [logsGpuId, setLogsGpuId] = useState<string | null>(null);
+  const [bootstrapLogs, setBootstrapLogs] = useState<BootstrapLogEntry[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -129,7 +158,11 @@ export default function AdminGpuPage() {
 
   // Poll while any instance is mid-transition so the table reflects provisioning.
   useEffect(() => {
-    const hasTransitional = instances.some((i) => TRANSITIONAL.has(i.status));
+    const hasTransitional = instances.some(
+      (i) =>
+        TRANSITIONAL.has(i.status) ||
+        (i.bootstrapStatus != null && BOOTSTRAP_ACTIVE.has(i.bootstrapStatus)),
+    );
     if (pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
@@ -165,6 +198,38 @@ export default function AdminGpuPage() {
       toast.error(error instanceof Error ? error.message : "Validation failed.");
     } finally {
       setValidatingProvider(null);
+    }
+  };
+
+  const handleSyncCatalog = async () => {
+    setSyncingCatalog(true);
+    setCatalogError(null);
+    try {
+      const synced = await syncGpuCatalog("digitalocean");
+      setGpuCatalog(synced);
+      toast.success("DigitalOcean GPU catalog synced from live API.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Catalog sync failed.";
+      setCatalogError(message);
+      toast.error(message);
+    } finally {
+      setSyncingCatalog(false);
+    }
+  };
+
+  const handleValidateSshKey = async () => {
+    setValidatingSshKey(true);
+    try {
+      const result = await validateDigitalOceanSshKey();
+      if (result.ok) {
+        toast.success(result.message);
+      } else {
+        toast.error(result.message);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "SSH key validation failed.");
+    } finally {
+      setValidatingSshKey(false);
     }
   };
 
@@ -232,6 +297,71 @@ export default function AdminGpuPage() {
     }
   };
 
+  const handleHealth = async (id: string) => {
+    setBusyId(id);
+    try {
+      const health = await gpuHealth(id);
+      setHealthById((prev) => ({ ...prev, [id]: health }));
+      if (health.status === "healthy") {
+        toast.success(`Health OK — ${health.gpu ?? "GPU"} ready.`);
+      } else {
+        toast.message(health.message ?? `Health: ${health.status}`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Health check failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleViewLogs = async (id: string) => {
+    setLogsGpuId(id);
+    setLoadingLogs(true);
+    try {
+      setBootstrapLogs(await fetchBootstrapLogs(id));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load bootstrap logs.");
+      setBootstrapLogs([]);
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
+
+  const handleRetryBootstrap = async (id: string) => {
+    setBusyId(id);
+    try {
+      await retryBootstrap(id);
+      toast.success("Bootstrap retry queued.");
+      await refreshInstances();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Bootstrap retry failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSync = async (id: string) => {
+    setBusyId(id);
+    try {
+      await syncGpu(id);
+      toast.success("GPU synced with cloud provider.");
+      await refreshInstances();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "GPU sync failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const displayStatus = (gpu: GpuInstance) => {
+    if (gpu.displayStatus) return gpu.displayStatus;
+    if (gpu.bootstrapStatus && gpu.bootstrapStatus !== "READY" && gpu.status === "BOOTING") {
+      return "BOOTSTRAPPING";
+    }
+    if (gpu.status === "TERMINATED") return "DESTROYED";
+    return gpu.status;
+  };
+
   const initialLoading = loadingProviders && loadingCatalog && loadingInstances;
 
   if (initialLoading) {
@@ -276,17 +406,32 @@ export default function AdminGpuPage() {
                     {item.configured ? "Configured" : "Not configured"}
                   </Badge>
                   {item.providerName !== "local" ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="mt-3 w-full"
-                      disabled={!item.configured}
-                      loading={validatingProvider === item.providerName}
-                      onClick={() => void handleValidate(item.providerName)}
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      Validate
-                    </Button>
+                    <div className="mt-3 space-y-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="w-full"
+                        disabled={!item.configured}
+                        loading={validatingProvider === item.providerName}
+                        onClick={() => void handleValidate(item.providerName)}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Validate
+                      </Button>
+                      {item.providerName === "digitalocean" ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="w-full"
+                          disabled={!item.configured}
+                          loading={validatingSshKey}
+                          onClick={() => void handleValidateSshKey()}
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          Validate SSH Key
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
               ))}
@@ -409,9 +554,13 @@ export default function AdminGpuPage() {
                       <th className="px-3 py-2">Name</th>
                       <th className="px-3 py-2">Provider</th>
                       <th className="px-3 py-2">GPU</th>
-                      <th className="px-3 py-2">Purpose</th>
+                      <th className="px-3 py-2">Region</th>
                       <th className="px-3 py-2">IP</th>
                       <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Health</th>
+                      <th className="px-3 py-2">Cost</th>
+                      <th className="px-3 py-2">Created</th>
+                      <th className="px-3 py-2">Last Sync</th>
                       <th className="px-3 py-2">Actions</th>
                     </tr>
                   </thead>
@@ -422,7 +571,12 @@ export default function AdminGpuPage() {
                       const canStop = RUNNING_STATES.has(gpu.status);
                       const canRestart = canStart || canStop;
                       const canMetrics = RUNNING_STATES.has(gpu.status);
+                      const canHealth = gpu.status === "READY" || gpu.bootstrapStatus === "READY";
+                      const canRetryBootstrap =
+                        gpu.bootstrapStatus === "FAILED" || gpu.status === "FAILED";
                       const metric = metrics[gpu.id];
+                      const health = healthById[gpu.id];
+                      const progress = gpu.bootstrapProgress ?? 0;
                       return (
                         <tr
                           key={gpu.id}
@@ -431,13 +585,39 @@ export default function AdminGpuPage() {
                           <td className="px-3 py-3 font-medium">{gpu.name ?? "—"}</td>
                           <td className="px-3 py-3 uppercase">{gpu.provider}</td>
                           <td className="px-3 py-3">{gpu.gpuType}</td>
-                          <td className="px-3 py-3">{gpu.purpose ?? "—"}</td>
+                          <td className="px-3 py-3">{gpu.region ?? "—"}</td>
                           <td className="px-3 py-3 font-mono text-xs">{gpu.ipAddress ?? "—"}</td>
                           <td className="px-3 py-3">
-                            <Badge variant={statusVariant(gpu.status)}>{gpu.status}</Badge>
-                            {gpu.errorMessage ? (
+                            <Badge variant={statusVariant(displayStatus(gpu))}>{displayStatus(gpu)}</Badge>
+                            {gpu.bootstrapStep &&
+                            gpu.bootstrapStatus &&
+                            BOOTSTRAP_ACTIVE.has(gpu.bootstrapStatus) ? (
+                              <div className="mt-2 max-w-[240px]">
+                                <p className="text-xs text-slate-600 dark:text-slate-400">
+                                  {gpu.bootstrapStep}
+                                </p>
+                                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                                  <div
+                                    className="h-full rounded-full bg-indigo-500 transition-all"
+                                    style={{ width: `${progress}%` }}
+                                  />
+                                </div>
+                                <p className="mt-0.5 text-xs text-slate-500">{progress}%</p>
+                              </div>
+                            ) : null}
+                            {gpu.failureReason ? (
+                              <p className="mt-1 max-w-[220px] text-xs text-rose-500">
+                                {gpu.failureReason}
+                              </p>
+                            ) : null}
+                            {gpu.errorMessage && !gpu.failureReason ? (
                               <p className="mt-1 max-w-[220px] text-xs text-rose-500">
                                 {gpu.errorMessage}
+                              </p>
+                            ) : null}
+                            {health ? (
+                              <p className="mt-1 text-xs text-slate-500">
+                                check: {health.status}
                               </p>
                             ) : null}
                             {metric ? (
@@ -455,7 +635,41 @@ export default function AdminGpuPage() {
                             ) : null}
                           </td>
                           <td className="px-3 py-3">
+                            {gpu.healthStatus ? (
+                              <Badge variant={healthVariant(gpu.healthStatus)}>{gpu.healthStatus}</Badge>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-xs">
+                            {gpu.runningTimeDisplay ? (
+                              <>
+                                <div>{gpu.runningTimeDisplay}</div>
+                                {gpu.estimatedCost != null && gpu.hourlyCost ? (
+                                  <div className="text-slate-500">${gpu.estimatedCost.toFixed(2)}</div>
+                                ) : null}
+                              </>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-xs text-slate-500">
+                            {gpu.createdAt ? new Date(gpu.createdAt).toLocaleString() : "—"}
+                          </td>
+                          <td className="px-3 py-3 text-xs text-slate-500">
+                            {gpu.lastSyncedAt ? new Date(gpu.lastSyncedAt).toLocaleString() : "—"}
+                          </td>
+                          <td className="px-3 py-3">
                             <div className="flex flex-wrap gap-1">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={busy || !gpu.instanceId}
+                                onClick={() => void handleSync(gpu.id)}
+                                title="Sync with cloud"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                              </Button>
                               <Button
                                 size="sm"
                                 variant="secondary"
@@ -482,6 +696,33 @@ export default function AdminGpuPage() {
                                 title="Restart"
                               >
                                 <RefreshCw className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={busy}
+                                onClick={() => void handleViewLogs(gpu.id)}
+                                title="Bootstrap logs"
+                              >
+                                <FileText className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={busy || !canRetryBootstrap}
+                                onClick={() => void handleRetryBootstrap(gpu.id)}
+                                title="Retry bootstrap"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={busy || !canHealth}
+                                onClick={() => void handleHealth(gpu.id)}
+                                title="Health check"
+                              >
+                                <ShieldCheck className="h-3.5 w-3.5" />
                               </Button>
                               <Button
                                 size="sm"
@@ -513,10 +754,50 @@ export default function AdminGpuPage() {
           </CardContent>
         </Card>
 
+        {logsGpuId ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <Card className="max-h-[80vh] w-full max-w-2xl overflow-hidden">
+              <CardHeader className="flex flex-row items-center justify-between gap-2">
+                <CardTitle>Bootstrap Logs</CardTitle>
+                <Button variant="secondary" size="sm" onClick={() => setLogsGpuId(null)}>
+                  Close
+                </Button>
+              </CardHeader>
+              <CardContent className="max-h-[60vh] overflow-y-auto">
+                {loadingLogs ? (
+                  <LoadingSpinner label="Loading logs..." />
+                ) : bootstrapLogs.length === 0 ? (
+                  <p className="text-sm text-slate-500">No bootstrap logs yet.</p>
+                ) : (
+                  <pre className="whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
+                    {bootstrapLogs
+                      .map(
+                        (entry) =>
+                          `[${entry.ts ?? "—"}] ${entry.level ?? "info"} ${entry.step ?? ""}: ${entry.message ?? ""}`,
+                      )
+                      .join("\n")}
+                  </pre>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        ) : null}
+
         {/* Catalog */}
         <Card>
           <CardHeader>
-            <CardTitle>GPU Catalog &amp; Pricing</CardTitle>
+            <CardTitle className="flex items-center justify-between gap-2">
+              <span>GPU Catalog &amp; Pricing</span>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={syncingCatalog}
+                onClick={() => void handleSyncCatalog()}
+              >
+                <RefreshCw className="h-4 w-4" />
+                Sync from DigitalOcean
+              </Button>
+            </CardTitle>
           </CardHeader>
           <CardContent>
             {catalogError ? (
@@ -538,9 +819,11 @@ export default function AdminGpuPage() {
                     <th className="px-3 py-2">Provider</th>
                     <th className="px-3 py-2">GPU</th>
                     <th className="px-3 py-2">Instance</th>
+                    <th className="px-3 py-2">SKU</th>
                     <th className="px-3 py-2">VRAM</th>
                     <th className="px-3 py-2">Region</th>
                     <th className="px-3 py-2">$/hour</th>
+                    <th className="px-3 py-2">Synced</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -549,9 +832,15 @@ export default function AdminGpuPage() {
                       <td className="px-3 py-3 uppercase">{gpu.providerName}</td>
                       <td className="px-3 py-3">{gpu.gpuName}</td>
                       <td className="px-3 py-3 font-mono text-xs">{gpu.instanceType}</td>
+                      <td className="px-3 py-3 font-mono text-xs">{gpu.externalSkuId ?? "—"}</td>
                       <td className="px-3 py-3">{gpu.vramGb} GB</td>
                       <td className="px-3 py-3">{gpu.region}</td>
                       <td className="px-3 py-3">${gpu.hourlyCost.toFixed(2)}</td>
+                      <td className="px-3 py-3 text-xs text-slate-500">
+                        {gpu.lastSyncedAt
+                          ? new Date(gpu.lastSyncedAt).toLocaleString()
+                          : "—"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

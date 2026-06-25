@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Cpu, Pause, Play, Rocket, Server, XCircle } from "lucide-react";
+import { Cpu, Download, FileText, Pause, Play, Rocket, Server, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { AdminShell } from "@/components/layout/AdminShell";
@@ -13,8 +13,13 @@ import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { fetchDatasetVersions } from "@/lib/api/dataset-version-client";
 import { listGpus } from "@/lib/api/gpu-lifecycle-client";
-import { pauseTrainingJob, resumeTrainingJob, stopTrainingJob } from "@/lib/api/mlops-client";
-import { fetchTrainingJobs, startModelTraining } from "@/lib/api/training-client";
+import { pauseTrainingJob, stopTrainingJob } from "@/lib/api/mlops-client";
+import {
+  downloadTrainingModel,
+  fetchTrainingJobs,
+  resumeTrainingJobApi,
+  startModelTraining,
+} from "@/lib/api/training-client";
 import type { GpuInstance } from "@/types/cloud-gpu";
 import type { DatasetVersion } from "@/types/dataset-version";
 import type { TrainingConfig, TrainingJob, TrainingJobStatus } from "@/types/training";
@@ -41,8 +46,16 @@ const statusVariant: Record<
 
 const TERMINAL: TrainingJobStatus[] = ["COMPLETED", "FAILED", "CANCELLED"];
 
-// GPUs that can accept a training workload (READY = idle, STOPPED = auto-started on attach).
+// GPUs that can accept a training workload.
 const ATTACHABLE = new Set(["READY", "STOPPED"]);
+
+function formatDuration(seconds: number | null): string {
+  if (seconds == null || seconds <= 0) return "—";
+  const mins = Math.floor(seconds / 60);
+  const hrs = Math.floor(mins / 60);
+  if (hrs > 0) return `${hrs}h ${mins % 60}m`;
+  return `${mins}m`;
+}
 
 export default function AdminTrainingPage() {
   const [jobs, setJobs] = useState<TrainingJob[]>([]);
@@ -61,7 +74,10 @@ export default function AdminTrainingPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const attachableGpus = useMemo(
-    () => poolGpus.filter((g) => ATTACHABLE.has(g.status)),
+    () =>
+      poolGpus.filter(
+        (g) => ATTACHABLE.has(g.status) && (g.readyForTraining ?? g.bootstrapStatus === "READY"),
+      ),
     [poolGpus],
   );
 
@@ -154,11 +170,23 @@ export default function AdminTrainingPage() {
   const handleResume = async (jobId: string) => {
     setBusyId(jobId);
     try {
-      await resumeTrainingJob(jobId);
+      await resumeTrainingJobApi(jobId);
       toast.success("Training resumed.");
       await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Resume failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDownloadModel = async (jobId: string) => {
+    setBusyId(jobId);
+    try {
+      const url = await downloadTrainingModel(jobId);
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Download failed.");
     } finally {
       setBusyId(null);
     }
@@ -378,12 +406,13 @@ export default function AdminTrainingPage() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                      <th className="px-3 py-2 font-medium">Job</th>
+                      <th className="px-3 py-2 font-medium">Dataset</th>
                       <th className="px-3 py-2 font-medium">Model</th>
-                      <th className="px-3 py-2 font-medium">Provider / GPU</th>
+                      <th className="px-3 py-2 font-medium">GPU</th>
                       <th className="px-3 py-2 font-medium">Status</th>
                       <th className="px-3 py-2 font-medium">Progress</th>
-                      <th className="px-3 py-2 font-medium">Created</th>
+                      <th className="px-3 py-2 font-medium">Started</th>
+                      <th className="px-3 py-2 font-medium">Duration</th>
                       <th className="px-3 py-2 font-medium">Actions</th>
                     </tr>
                   </thead>
@@ -393,36 +422,54 @@ export default function AdminTrainingPage() {
                         key={job.id}
                         className="border-b border-slate-100 last:border-0 dark:border-slate-800"
                       >
-                        <td className="px-3 py-3 font-mono text-xs">{job.jobId}</td>
+                        <td className="px-3 py-3 font-mono text-xs">{job.datasetVersion}</td>
                         <td className="px-3 py-3">{job.modelName ?? "—"}</td>
                         <td className="px-3 py-3 text-xs">
-                          {job.provider ?? "—"}
-                          {job.gpuType ? ` / ${job.gpuType}` : ""}
+                          {job.gpuType ?? "—"}
+                          {job.provider ? ` · ${job.provider}` : ""}
                         </td>
                         <td className="px-3 py-3">
-                          <Badge variant={statusVariant[job.status]}>{job.status}</Badge>
+                          <Badge variant={statusVariant[job.status]}>
+                            {job.displayStatus ?? job.status}
+                          </Badge>
                         </td>
                         <td className="px-3 py-3 tabular-nums">
                           {job.totalSteps
                             ? `${Math.round(job.progress)}% (${job.currentStep ?? 0}/${job.totalSteps})`
                             : `${Math.round(job.progress)}%`}
                           {job.currentLoss != null ? (
-                            <span className="ml-1 text-xs text-slate-400">
+                            <span className="ml-1 block text-xs text-slate-400">
                               loss={job.currentLoss.toFixed(4)}
+                              {job.gpuUtilizationPct != null
+                                ? ` · GPU ${job.gpuUtilizationPct.toFixed(0)}%`
+                                : ""}
                             </span>
                           ) : null}
                         </td>
                         <td className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">
-                          {job.createdAt ? new Date(job.createdAt).toLocaleString() : "—"}
+                          {job.startedAt ? new Date(job.startedAt).toLocaleString() : "—"}
+                        </td>
+                        <td className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">
+                          {formatDuration(job.durationSeconds)}
                         </td>
                         <td className="px-3 py-3">
                           <div className="flex gap-2">
                             <Link href={`/admin/training/${job.jobId}`}>
                               <Button size="sm" variant="secondary">
-                                <Play className="h-4 w-4" />
-                                Details
+                                <FileText className="h-4 w-4" />
+                                Logs
                               </Button>
                             </Link>
+                            {job.status === "COMPLETED" ? (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={busyId === job.jobId}
+                                onClick={() => handleDownloadModel(job.jobId)}
+                              >
+                                <Download className="h-4 w-4" />
+                              </Button>
+                            ) : null}
                             {TERMINAL.includes(job.status) ? null : (
                               <>
                                 {job.status === "TRAINING_RUNNING" ? (
@@ -435,7 +482,7 @@ export default function AdminTrainingPage() {
                                     <Pause className="h-4 w-4" />
                                   </Button>
                                 ) : null}
-                                {job.status === "PAUSED" ? (
+                                {job.status === "PAUSED" || (job.status === "FAILED" && job.checkpointPath) ? (
                                   <Button
                                     size="sm"
                                     loading={busyId === job.jobId}

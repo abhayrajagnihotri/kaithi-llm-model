@@ -191,14 +191,15 @@ def validate_dataset_file(
             score = 0.0
 
     passed = len(errors) == 0
+    final_score = round(max(0.0, score), 3) if passed else 0.0
     logger.info(
         "Validation %s for '%s' (score=%.2f, errors=%d)",
         "passed" if passed else "failed",
         filename,
-        score,
+        final_score,
         len(errors),
     )
-    return ValidationResult(passed, round(max(0.0, score), 3), content_hash, tuple(errors))
+    return ValidationResult(passed, final_score, content_hash, tuple(errors))
 
 
 def _validate_image(data: bytes) -> tuple[list[str], float]:

@@ -157,6 +157,8 @@ def admin_export_records(
             "file_name": dataset.file_name,
             "language": dataset.language,
             "validation_score": dataset.validation_score,
+            "score": getattr(dataset, "score", None),
+            "upload_status": getattr(dataset, "upload_status", None),
             "status": dataset.status.value,
         }
         for dataset in service.list_exportable_datasets()

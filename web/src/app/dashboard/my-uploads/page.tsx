@@ -118,6 +118,7 @@ export default function MyUploadsPage() {
                     <TableHead>Type</TableHead>
                     <TableHead>File</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead>Upload</TableHead>
                     <TableHead>Score</TableHead>
                     <TableHead>Uploaded</TableHead>
                   </TableRow>
@@ -147,9 +148,14 @@ export default function MyUploadsPage() {
                         />
                       </TableCell>
                       <TableCell className="text-sm text-slate-500 dark:text-slate-400">
-                        {dataset.validationScore != null
-                          ? dataset.validationScore.toFixed(2)
-                          : "—"}
+                        {dataset.uploadStatus ?? "—"}
+                      </TableCell>
+                      <TableCell className="text-sm text-slate-500 dark:text-slate-400">
+                        {dataset.uploadStatus === "SUCCESS" && dataset.score != null
+                          ? dataset.score.toFixed(1)
+                          : dataset.uploadStatus === "FAILED"
+                            ? "0.0"
+                            : "—"}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                         {formatDate(dataset.createdAt)}

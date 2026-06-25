@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -23,10 +23,15 @@ from backend.models.cloud_provider import CloudProvider
 from backend.models.gpu_catalog import GpuCatalog
 from backend.models.gpu_instance import (
     TERMINAL_GPU_STATUSES,
+    GpuBootstrapStatus,
     GpuInstanceRecord,
     GpuInstanceStatus,
     GpuPurpose,
 )
+from backend.gpu.services.bootstrap_service import GpuBootstrapService, bootstrap_progress
+from backend.gpu.services.lifecycle_ops import GpuHealthMonitorService
+from backend.gpu.services.retry_policy import exponential_backoff_delay, is_transient_cloud_error
+from backend.gpu.services.sync_service import GpuSyncService
 from backend.models.gpu_usage_log import GpuUsageLog
 
 logger = logging.getLogger(__name__)
@@ -157,19 +162,74 @@ class GpuManager:
             instance = provider.wait_until_ready(instance)
             record.ip_address = instance.public_ip
             record.status = GpuInstanceStatus.BOOTING
+            record.bootstrap_status = GpuBootstrapStatus.CREATED
+            record.bootstrap_step = "Cloud instance ready — starting bootstrap"
+            record.failure_reason = None
             db.commit()
 
-            hardware = provider.get_hardware(instance)
-            record.gpu_details_json = json.dumps(hardware.to_dict())
-            record.status = GpuInstanceStatus.READY
-            record.error_message = None
-            db.commit()
-            logger.info("GPU instance %s provisioned and READY", record.id)
+            self._dispatch_bootstrap(record.id)
+            logger.info("GPU instance %s provisioned — bootstrap queued", record.id)
         except Exception as exc:  # noqa: BLE001 - record failure, don't crash worker
             logger.exception("Provisioning failed for GPU %s", instance_pk)
             record.status = GpuInstanceStatus.FAILED
+            record.bootstrap_status = GpuBootstrapStatus.FAILED
             record.error_message = str(exc)[:1000]
+            record.failure_reason = str(exc)[:2000]
+            record.last_error = str(exc)[:2000]
+            if is_transient_cloud_error(str(exc)):
+                record.next_retry_at = datetime.now(timezone.utc) + timedelta(
+                    seconds=exponential_backoff_delay(record.retry_count)
+                )
+                db.commit()
+                raise
             db.commit()
+
+    def bootstrap(self, db: Session, instance_pk: str) -> None:
+        """Run post-provision environment bootstrap on the GPU VM."""
+        GpuBootstrapService().run(db, instance_pk)
+
+    def retry_bootstrap(self, db: Session, instance_pk: str) -> dict[str, Any]:
+        record = self._require(db, instance_pk)
+        if not record.instance_id or not record.ip_address:
+            raise GpuManagerError("GPU must be provisioned before bootstrap can run.")
+        if record.status == GpuInstanceStatus.TERMINATED:
+            raise GpuManagerError("Cannot bootstrap a terminated GPU.")
+
+        record.status = GpuInstanceStatus.BOOTING
+        record.bootstrap_status = GpuBootstrapStatus.CREATED
+        record.bootstrap_step = "Bootstrap retry queued"
+        record.failure_reason = None
+        record.error_message = None
+        db.commit()
+        self._dispatch_bootstrap(record.id)
+        return self._to_dict(record)
+
+    def get_health(self, db: Session, instance_pk: str) -> dict[str, Any]:
+        return GpuHealthMonitorService().check_instance(db, instance_pk)
+
+    def sync_instance(self, db: Session, instance_pk: str) -> dict[str, Any]:
+        self._require(db, instance_pk)
+        return GpuSyncService().sync_instance(db, instance_pk)
+
+    def record_operation_failure(
+        self,
+        db: Session,
+        instance_pk: str,
+        error: str,
+        *,
+        retry_index: int,
+    ) -> None:
+        record = self._require(db, instance_pk)
+        record.retry_count = retry_index
+        record.last_error = error[:2000]
+        record.next_retry_at = datetime.now(timezone.utc) + timedelta(
+            seconds=exponential_backoff_delay(retry_index)
+        )
+        db.commit()
+
+    def get_bootstrap_logs(self, db: Session, instance_pk: str) -> list[dict[str, Any]]:
+        record = self._require(db, instance_pk)
+        return GpuBootstrapService().get_logs(record)
 
     # --- Power operations --------------------------------------------------
 
@@ -202,14 +262,21 @@ class GpuManager:
         db.commit()
         return self.refresh_status(db, instance_pk)
 
-    def delete(self, db: Session, instance_pk: str) -> dict[str, Any]:
+    def delete(
+        self,
+        db: Session,
+        instance_pk: str,
+        *,
+        destroy_reason: str | None = None,
+    ) -> dict[str, Any]:
         record = self._require(db, instance_pk)
         if record.instance_id:
             try:
-                self._provider_for(db, record).terminate_instance(record.instance_id)
+                self._provider_for(db, record).destroy_instance(record.instance_id)
             except GpuProviderError as exc:
                 logger.warning("Terminate call failed for %s: %s", instance_pk, exc)
         record.status = GpuInstanceStatus.TERMINATED
+        record.destroy_reason = destroy_reason or record.destroy_reason or "manual_destroy"
         record.terminated_at = datetime.now(timezone.utc)
         db.commit()
         return self._to_dict(record)
@@ -234,6 +301,11 @@ class GpuManager:
             record.status = new_status
         if status.public_ip:
             record.ip_address = status.public_ip
+        record.last_synced_at = datetime.now(timezone.utc)
+        if status.raw:
+            record.provider_status_raw = json.dumps(
+                {"state": status.state.value, "raw": status.raw}
+            )[:8000]
         db.commit()
         return self._to_dict(record)
 
@@ -313,6 +385,29 @@ class GpuManager:
         threading.Thread(target=_run, daemon=True).start()
 
     @staticmethod
+    def _dispatch_bootstrap(instance_pk: str) -> None:
+        try:
+            from backend.workers.gpu_lifecycle_tasks import bootstrap_gpu_instance
+
+            bootstrap_gpu_instance.delay(instance_pk)
+            return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Celery bootstrap dispatch failed (%s); running in thread.", exc)
+
+        import threading
+
+        from backend.models.database import SessionLocal
+
+        def _run() -> None:
+            session = SessionLocal()
+            try:
+                GpuManager().bootstrap(session, instance_pk)
+            finally:
+                session.close()
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    @staticmethod
     def _to_dict(record: GpuInstanceRecord) -> dict[str, Any]:
         gpu_details: dict = {}
         if record.gpu_details_json:
@@ -326,6 +421,7 @@ class GpuManager:
             "purpose": record.purpose.value if record.purpose else None,
             "provider": record.provider,
             "provider_id": record.provider_id,
+            "provider_instance_id": record.instance_id,
             "catalog_id": record.catalog_id,
             "instance_id": record.instance_id,
             "gpu_type": record.gpu_type,
@@ -333,6 +429,25 @@ class GpuManager:
             "region": record.region,
             "hourly_cost": record.hourly_cost,
             "status": record.status.value,
+            "display_status": _display_status(record),
+            "bootstrap_status": record.bootstrap_status.value if record.bootstrap_status else None,
+            "bootstrap_step": record.bootstrap_step,
+            "bootstrap_progress": bootstrap_progress(record),
+            "ready_for_training": record.bootstrap_status == GpuBootstrapStatus.READY
+            and record.status == GpuInstanceStatus.READY,
+            "health_status": record.health_status.value if record.health_status else None,
+            "gpu_ready_at": record.gpu_ready_at.isoformat() if record.gpu_ready_at else None,
+            "last_health_check": record.last_health_check.isoformat()
+            if record.last_health_check
+            else None,
+            "last_synced_at": record.last_synced_at.isoformat() if record.last_synced_at else None,
+            "failure_reason": record.failure_reason,
+            "destroy_reason": record.destroy_reason,
+            "destroyed_at": record.terminated_at.isoformat() if record.terminated_at else None,
+            "retry_count": record.retry_count,
+            "last_error": record.last_error,
+            "next_retry_at": record.next_retry_at.isoformat() if record.next_retry_at else None,
+            **_cost_fields(record),
             "gpu_details": gpu_details,
             "training_job_id": record.training_job_id,
             "created_by": record.created_by,
@@ -341,3 +456,43 @@ class GpuManager:
             "updated_at": record.updated_at.isoformat() if record.updated_at else None,
             "terminated_at": record.terminated_at.isoformat() if record.terminated_at else None,
         }
+
+
+def _display_status(record: GpuInstanceRecord) -> str:
+    if record.status == GpuInstanceStatus.TERMINATED:
+        return "DESTROYED"
+    if record.status == GpuInstanceStatus.BOOTING and record.bootstrap_status:
+        if record.bootstrap_status != GpuBootstrapStatus.READY:
+            return "BOOTSTRAPPING"
+    return record.status.value
+
+
+def _cost_fields(record: GpuInstanceRecord) -> dict[str, Any]:
+    start = _as_utc(record.gpu_ready_at or record.created_at)
+    end = _as_utc(record.terminated_at) or datetime.now(timezone.utc)
+    seconds = max(int((end - start).total_seconds()), 0) if start else 0
+    hours = seconds / 3600.0
+    hourly = float(record.hourly_cost or 0.0)
+    return {
+        "running_time_seconds": seconds,
+        "running_time_display": _format_duration(seconds),
+        "estimated_cost": round(hours * hourly, 4),
+    }
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _format_duration(total_seconds: int) -> str:
+    if total_seconds <= 0:
+        return "0m"
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, _ = divmod(remainder, 60)
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m"

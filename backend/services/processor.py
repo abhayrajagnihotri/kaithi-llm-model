@@ -34,6 +34,7 @@ from backend.services.storage import (
     TRAINING_DATA_FILENAME,
     get_storage_service,
 )
+from backend.services.upload_scoring import UploadScoringService
 from backend.services.validation import TRAINING_INSTRUCTION
 
 logger = logging.getLogger(__name__)
@@ -54,19 +55,20 @@ class ProcessResult:
 class DatasetProcessor:
     """Uploaded → validated → cleaned → formatted → training-ready."""
 
-    def process(self, db: Session, dataset: Dataset, *, validation_score: float) -> ProcessResult:
+    def process(self, db: Session, dataset: Dataset) -> ProcessResult:
         storage = get_storage_service()
+        scoring = UploadScoringService()
 
         dataset.processing_status = ProcessingStatus.PROCESSING.value
         db.commit()
 
         if not storage.exists(dataset.file_path):
-            return self._failure(validation_score, "Uploaded file no longer exists in storage.")
+            return self._failure("Uploaded file no longer exists in storage.")
 
         try:
             raw_bytes = storage.download(dataset.file_path)
         except Exception as exc:
-            return self._failure(validation_score, f"Failed to read stored file: {exc}")
+            return self._failure(f"Failed to read stored file: {exc}")
 
         metadata = self._read_upload_metadata(dataset)
         pdf_metadata: dict | None = None
@@ -76,7 +78,7 @@ class DatasetProcessor:
             db.commit()
             parsed = parse_combined_upload(raw_bytes, dataset.file_name, dataset_id=dataset.id)
             if parsed.error:
-                return self._failure(validation_score, parsed.error)
+                return self._failure(parsed.error)
             raw_records = list(parsed.records)
             if parsed.extraction_method:
                 metadata = {**metadata, "pdf_extraction_method": parsed.extraction_method}
@@ -88,7 +90,7 @@ class DatasetProcessor:
         else:
             raw_records = self._extract_raw_records(raw_bytes, dataset, metadata)
         if not raw_records:
-            return self._failure(validation_score, "No records found in uploaded file.")
+            return self._failure("No records found in uploaded file.")
 
         if pdf_metadata is not None:
             try:
@@ -113,11 +115,8 @@ class DatasetProcessor:
 
         if not report.approved_pairs:
             reason = self._summarize_rejections(report)
-            # Persist the computed quality so the dashboard reflects rejections.
-            dataset.quality_score = round(report.average_quality_score, 2)
-            dataset.validation_status = ValidationStatus.INVALID.value
             db.commit()
-            return self._failure(round(report.average_quality_score / 100.0, 3), reason)
+            return self._failure(reason)
 
         formatted = "\n".join(
             json.dumps(pair, ensure_ascii=False) for pair in report.approved_pairs
@@ -137,15 +136,13 @@ class DatasetProcessor:
             )
         except Exception as exc:
             self._mark_failed_storage(dataset, storage, str(exc))
-            return self._failure(validation_score, str(exc))
+            return self._failure(str(exc))
 
         quality_score = round(report.average_quality_score, 2)
-        effective_score = round(quality_score / 100.0, 3)
+        scoring.apply_success(dataset, quality_score=quality_score)
 
         dataset.file_url = ready_url
         dataset.file_path = ready_path
-        dataset.validation_score = effective_score
-        dataset.quality_score = quality_score
         dataset.validation_status = (
             ValidationStatus.VALID.value if report.valid_records else ValidationStatus.INVALID.value
         )
@@ -183,7 +180,7 @@ class DatasetProcessor:
         )
         return ProcessResult(
             success=True,
-            validation_score=effective_score,
+            validation_score=dataset.validation_score or 0.0,
             metadata_json=dataset.metadata_json,
             error_message=None,
             file_url=ready_url,
@@ -195,18 +192,14 @@ class DatasetProcessor:
         db: Session,
         dataset: Dataset,
         *,
-        validation_score: float,
         error_message: str,
-        quality_score: float | None = None,
     ) -> None:
         storage = get_storage_service()
         self._mark_failed_storage(dataset, storage, error_message)
+        UploadScoringService.apply_failure(dataset)
         dataset.status = DatasetStatus.FAILED
         dataset.processing_status = ProcessingStatus.FAILED.value
         dataset.validation_status = ValidationStatus.INVALID.value
-        dataset.validation_score = validation_score
-        if quality_score is not None:
-            dataset.quality_score = round(quality_score, 2)
         dataset.error_message = error_message
         dataset.processed_at = datetime.now(timezone.utc)
         db.commit()
@@ -215,10 +208,10 @@ class DatasetProcessor:
     # ------------------------------------------------------------------ helpers
 
     @staticmethod
-    def _failure(validation_score: float, error_message: str) -> ProcessResult:
+    def _failure(error_message: str) -> ProcessResult:
         return ProcessResult(
             success=False,
-            validation_score=validation_score,
+            validation_score=0.0,
             metadata_json=None,
             error_message=error_message,
             file_url=None,

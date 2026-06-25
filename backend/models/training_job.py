@@ -113,3 +113,8 @@ class TrainingJob(Base):
     gpu_type: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     estimated_cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     total_epochs: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    gpu_utilization_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    memory_used_mb: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

@@ -34,16 +34,17 @@ class TrainingWorkerClient:
         model: str,
         dataset: dict[str, Any],
         training_config: dict[str, Any],
+        worker_env: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        return self._post(
-            "/training/start",
-            {
-                "job_id": job_id,
-                "model": model,
-                "dataset": dataset,
-                "training_config": training_config,
-            },
-        )
+        payload: dict[str, Any] = {
+            "job_id": job_id,
+            "model": model,
+            "dataset": dataset,
+            "training_config": training_config,
+        }
+        if worker_env:
+            payload["worker_env"] = worker_env
+        return self._post("/training/start", payload)
 
     def get_status(self, job_id: str) -> dict[str, Any]:
         return self._get(f"/training/status/{job_id}")

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from backend.config.settings import get_settings
 from backend.gpu.services.gpu_manager import GpuManager, GpuManagerError
+from backend.gpu.services.worker_env import build_training_worker_env
 from backend.models.gpu_instance import GpuInstanceRecord, GpuInstanceStatus
 from backend.models.training_job import TrainingJob, TrainingJobStatus
 from backend.services.training_worker_client import TrainingWorkerClient
@@ -65,7 +66,11 @@ class TrainingOrchestratorService:
             if record is None:
                 return self._fail(db, job, "Selected GPU instance no longer exists.")
 
-            self._set_status(job, TrainingJobStatus.PROVISIONING_GPU, 2.0)
+            self._set_status(job, TrainingJobStatus.DATASET_PREPARATION, 10.0)
+            self._append_log(job, "Pre-flight validation passed.")
+            db.commit()
+
+            self._set_status(job, TrainingJobStatus.PROVISIONING_GPU, 12.0)
             self._append_log(job, f"Attaching to pool GPU {record.gpu_type} ({record.provider}).")
             db.commit()
 
@@ -87,11 +92,18 @@ class TrainingOrchestratorService:
             }
 
             client = TrainingWorkerClient.from_ip(ip_address)
+            worker_env = build_training_worker_env(
+                purpose=record.purpose.value if hasattr(record.purpose, "value") else str(record.purpose or "TRAINING"),
+                provider=record.provider,
+            )
+            worker_env["MODEL_NAME"] = job.model_name or settings.model_name
+            worker_env["TRAINING_CONFIG"] = json.dumps(training_config)
             client.start_training(
                 job_id=job.id,
                 model=job.model_name or settings.model_name,
                 dataset=dataset_info,
                 training_config=training_config,
+                worker_env=worker_env,
             )
             self._append_log(job, "Training worker started on pool GPU.")
             db.commit()
@@ -172,6 +184,10 @@ class TrainingOrchestratorService:
             job.total_epochs = int(status.get("total_epochs", job.total_epochs or 0))
             if status.get("loss") is not None:
                 job.current_loss = float(status["loss"])
+            if status.get("gpu_utilization_pct") is not None:
+                job.gpu_utilization_pct = float(status["gpu_utilization_pct"])
+            if status.get("memory_used_mb") is not None:
+                job.memory_used_mb = float(status["memory_used_mb"])
             job.current_step = int(status.get("current_step", job.current_step or 0))
             job.total_steps = status.get("total_steps") or job.total_steps
 
@@ -193,40 +209,68 @@ class TrainingOrchestratorService:
             except Exception:
                 pass
 
+            try:
+                metrics = self._manager.get_metrics(db, record.id, persist=False)
+                if metrics.get("gpu_utilization_pct") is not None:
+                    job.gpu_utilization_pct = float(metrics["gpu_utilization_pct"])
+                if metrics.get("memory_used_mb") is not None:
+                    job.memory_used_mb = float(metrics["memory_used_mb"])
+            except Exception:
+                pass
+
             db.commit()
 
             if remote_status in {"COMPLETED", "FAILED"}:
                 if remote_status == "COMPLETED":
                     job.completed_at = datetime.now(timezone.utc)
                     db.commit()
-                    self._release_gpu(db, record.id)
+                    self._apply_cleanup_policy(db, record.id)
                     return {"success": True, "job_id": job.id}
 
                 error = status.get("error_message", "Remote training failed")
                 self._fail(db, job, error)
-                self._release_gpu(db, record.id)
+                self._apply_cleanup_policy(db, record.id)
                 return {"success": False, "error": error}
 
             time.sleep(poll_seconds)
 
         self._fail(db, job, "Training timed out after 24 hours.")
-        self._release_gpu(db, record.id)
+        self._apply_cleanup_policy(db, record.id)
         return {"success": False, "error": "Training timed out"}
 
+    def _apply_cleanup_policy(self, db: Session, record_id: str) -> None:
+        """Release GPU per training_cleanup_policy: KEEP, STOP, or DESTROY."""
+        settings = get_settings()
+        policy = (settings.training_cleanup_policy or "KEEP").upper()
+        record = db.get(GpuInstanceRecord, record_id)
+        if record is None or record.status in {
+            GpuInstanceStatus.TERMINATED,
+            GpuInstanceStatus.FAILED,
+        }:
+            return
+
+        record.training_job_id = None
+        if policy == "DESTROY":
+            try:
+                self._manager.delete(db, record_id, destroy_reason="training_complete")
+            except Exception:
+                logger.exception("Failed to destroy GPU %s after training", record_id)
+            return
+        if policy == "STOP":
+            try:
+                self._manager.stop(db, record_id)
+            except Exception:
+                logger.exception("Failed to stop GPU %s after training", record_id)
+                record.status = GpuInstanceStatus.READY
+                db.commit()
+            return
+
+        record.status = GpuInstanceStatus.READY
+        db.commit()
+
     def _release_gpu(self, db: Session, record_id: str) -> None:
-        """Return a pool GPU to READY after a workload — never terminate it here."""
-        try:
-            record = db.get(GpuInstanceRecord, record_id)
-            if record is None or record.status in {
-                GpuInstanceStatus.TERMINATED,
-                GpuInstanceStatus.FAILED,
-            }:
-                return
-            record.status = GpuInstanceStatus.READY
-            record.training_job_id = None
-            db.commit()
-        except Exception:
-            logger.exception("Failed to release pool GPU %s", record_id)
+        """Backward-compatible alias — default KEEP policy."""
+        self._apply_cleanup_policy(db, record_id)
 
     @staticmethod
     def _parse_training_config(job: TrainingJob) -> dict:
@@ -253,6 +297,8 @@ class TrainingOrchestratorService:
     def _fail(self, db: Session, job: TrainingJob, message: str) -> dict:
         job.status = TrainingJobStatus.FAILED
         job.error_message = message
+        job.failure_reason = message
+        job.last_error = message
         job.completed_at = datetime.now(timezone.utc)
         self._append_log(job, f"FAILED: {message}")
         db.commit()
