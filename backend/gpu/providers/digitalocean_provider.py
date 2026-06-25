@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import httpx
 
@@ -16,10 +17,13 @@ from backend.gpu.domain import (
 )
 from backend.gpu.providers.base import GpuProvider
 from backend.gpu.services import provisioning_service as prov
+from backend.gpu.services.digitalocean_api import is_missing_tag_permission
 
 logger = logging.getLogger(__name__)
 
 _DO_API = "https://api.digitalocean.com/v2"
+_KAITHI_DROPLET_NAME_PREFIX = "kaithi-gpu"
+_KAITHI_DROPLET_TAG = "kaithi-gpu-worker"
 _STATE_MAP: dict[str, ProviderState] = {
     "new": ProviderState.PROVISIONING,
     "active": ProviderState.RUNNING,
@@ -97,13 +101,12 @@ class DigitalOceanGpuProvider(GpuProvider):
             raise GpuProviderError("DO_SSH_KEY_ID (extra.ssh_key_id) is required.")
 
         worker_image = extra.get("worker_image", "kaithi-training-worker:latest")
-        payload = {
-            "name": request.name or f"kaithi-gpu-{request.ref}",
+        payload: dict[str, Any] = {
+            "name": request.name or f"{_KAITHI_DROPLET_NAME_PREFIX}-{request.ref}",
             "region": request.region or self.creds.region or "nyc3",
             "size": request.instance_type,
             "image": extra.get("image", "ubuntu-22-04-x64"),
             "ssh_keys": [int(ssh_key_id)] if ssh_key_id.isdigit() else [ssh_key_id],
-            "tags": ["kaithi-gpu-worker", f"purpose-{request.purpose.value.lower()}"],
             "user_data": prov.build_user_data(
                 provider=self.provider_name,
                 worker_image=worker_image,
@@ -114,22 +117,67 @@ class DigitalOceanGpuProvider(GpuProvider):
                 use_cloud_config=True,
             ),
         }
-        droplet = self._request("POST", "/droplets", json_body=payload).get("droplet")
+        tagged_payload = {
+            **payload,
+            "tags": [
+                _KAITHI_DROPLET_TAG,
+                f"purpose-{request.purpose.value.lower()}",
+            ],
+        }
+
+        droplet = self._create_droplet(tagged_payload, fallback_payload=payload)
         if not droplet:
             raise GpuProviderError("DigitalOcean droplet creation returned no droplet.")
         return self._to_instance(droplet, gpu_name=request.gpu_name)
 
-    def list_instances(self, *, tag: str = "kaithi-gpu-worker") -> list[ProviderInstance]:
+    def _create_droplet(
+        self,
+        payload: dict[str, Any],
+        *,
+        fallback_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            return self._request("POST", "/droplets", json_body=payload).get("droplet") or {}
+        except GpuProviderError as exc:
+            if payload is fallback_payload or not is_missing_tag_permission(str(exc)):
+                raise
+            logger.warning(
+                "DigitalOcean token lacks tag:create; creating droplet without tags name=%s",
+                fallback_payload.get("name"),
+            )
+            return self._request("POST", "/droplets", json_body=fallback_payload).get("droplet") or {}
+
+    def list_instances(self, *, tag: str = _KAITHI_DROPLET_TAG) -> list[ProviderInstance]:
+        try:
+            tagged = self._list_droplets(params={"tag_name": tag, "per_page": 200})
+            if tagged:
+                return tagged
+        except GpuProviderError as exc:
+            if not is_missing_tag_permission(str(exc)):
+                raise
+            logger.warning("DigitalOcean tag listing unavailable; using name prefix fallback")
+
+        return self._list_droplets(
+            params={"per_page": 200},
+            name_prefix=_KAITHI_DROPLET_NAME_PREFIX,
+        )
+
+    def _list_droplets(
+        self,
+        *,
+        params: dict[str, Any],
+        name_prefix: str | None = None,
+    ) -> list[ProviderInstance]:
         instances: list[ProviderInstance] = []
         page = 1
         while True:
-            payload = self._request(
-                "GET",
-                "/droplets",
-                params={"tag_name": tag, "per_page": 200, "page": page},
-            )
+            page_params = {**params, "page": page}
+            payload = self._request("GET", "/droplets", params=page_params)
             droplets = payload.get("droplets") or []
             for droplet in droplets:
+                name = str(droplet.get("name") or "")
+                if name_prefix and not name.startswith(name_prefix):
+                    continue
                 instances.append(self._to_instance(droplet))
             links = payload.get("links") or {}
             if not links.get("pages", {}).get("next"):

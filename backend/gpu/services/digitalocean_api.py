@@ -17,6 +17,12 @@ _DO_API = "https://api.digitalocean.com/v2"
 _GPU_SLUG_PREFIX = "gpu-"
 
 
+def is_missing_tag_permission(error_message: str) -> bool:
+    """True when the DO token cannot create or assign resource tags."""
+    msg = (error_message or "").lower()
+    return "tag:create" in msg or ("403" in msg and "tag" in msg)
+
+
 @dataclass(frozen=True)
 class DigitalOceanSize:
     slug: str

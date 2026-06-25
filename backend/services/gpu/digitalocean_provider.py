@@ -17,6 +17,7 @@ from backend.services.gpu.base_provider import (
     GpuInstanceStatus,
     ProviderCredentials,
 )
+from backend.gpu.services.digitalocean_api import is_missing_tag_permission
 from backend.services.gpu.ssh_utils import execute_ssh_command, parse_nvidia_smi
 
 logger = logging.getLogger(__name__)
@@ -96,11 +97,23 @@ class DigitalOceanGpuProvider(BaseGpuProvider):
             "size": instance_type,
             "image": self._creds.extra.get("image", "ubuntu-22-04-x64"),
             "ssh_keys": [int(ssh_key_id)] if ssh_key_id.isdigit() else [ssh_key_id],
-            "tags": ["kaithi-gpu-worker", "kaithi-training", f"job-{job_id}"],
             "user_data": user_data,
         }
+        tagged_payload = {
+            **payload,
+            "tags": ["kaithi-gpu-worker", "kaithi-training", f"job-{job_id}"],
+        }
 
-        data = self._request("POST", "/droplets", json_body=payload)
+        try:
+            data = self._request("POST", "/droplets", json_body=tagged_payload)
+        except RuntimeError as exc:
+            if not is_missing_tag_permission(str(exc)):
+                raise
+            logger.warning(
+                "DigitalOcean token lacks tag:create; creating training droplet without tags name=%s",
+                droplet_name,
+            )
+            data = self._request("POST", "/droplets", json_body=payload)
         droplet = data.get("droplet")
         if not droplet:
             raise RuntimeError("DigitalOcean droplet creation returned no droplet.")

@@ -51,6 +51,12 @@ TERMINAL_GPU_STATUSES = {
     GpuInstanceStatus.COMPLETED,
 }
 
+# Hidden from the default admin GPU pool list (FAILED remains visible with error details).
+LIST_HIDDEN_GPU_STATUSES = {
+    GpuInstanceStatus.TERMINATED,
+    GpuInstanceStatus.COMPLETED,
+}
+
 
 class GpuPurpose(str, enum.Enum):
     TRAINING = "TRAINING"

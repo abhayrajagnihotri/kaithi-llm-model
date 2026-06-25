@@ -22,6 +22,7 @@ from backend.gpu.providers.factory import create_provider, supported_providers
 from backend.models.cloud_provider import CloudProvider
 from backend.models.gpu_catalog import GpuCatalog
 from backend.models.gpu_instance import (
+    LIST_HIDDEN_GPU_STATUSES,
     TERMINAL_GPU_STATUSES,
     GpuBootstrapStatus,
     GpuInstanceRecord,
@@ -69,7 +70,7 @@ class GpuManager:
         query = select(GpuInstanceRecord).order_by(GpuInstanceRecord.created_at.desc())
         if not include_terminated:
             query = query.where(
-                GpuInstanceRecord.status.notin_(list(TERMINAL_GPU_STATUSES))
+                GpuInstanceRecord.status.notin_(list(LIST_HIDDEN_GPU_STATUSES))
             )
         return [self._to_dict(r) for r in db.scalars(query)]
 
