@@ -1,5 +1,7 @@
 import type {
+  CatalogProviderFilter,
   CloudGpuCatalogEntry,
+  CloudGpuPricingEntry,
   CloudProvider,
   GpuCatalogSyncResult,
   GpuInstance,
@@ -44,13 +46,31 @@ export async function saveCloudProviderCredentials(payload: {
   return (data.providers ?? []).map(mapProvider);
 }
 
-export async function fetchGpuCatalog(provider?: string): Promise<CloudGpuCatalogEntry[]> {
-  const url = provider
-    ? `/api/admin/cloud/gpu-catalog?provider=${encodeURIComponent(provider)}`
-    : "/api/admin/cloud/gpu-catalog";
+function catalogProviderQuery(provider?: CatalogProviderFilter | string): string {
+  if (!provider || provider === "all") {
+    return "all";
+  }
+  return provider;
+}
+
+export async function fetchGpuCatalog(
+  provider: CatalogProviderFilter | string = "all",
+): Promise<CloudGpuCatalogEntry[]> {
+  const query = catalogProviderQuery(provider);
+  const url = `/api/admin/cloud/gpu-catalog?provider=${encodeURIComponent(query)}`;
   const response = await fetch(url, { credentials: "include" });
   const data = await parse<{ gpus?: Record<string, unknown>[] }>(response);
   return (data.gpus ?? []).map(mapCatalogEntry);
+}
+
+export async function fetchGpuPricing(
+  provider: CatalogProviderFilter | string = "all",
+): Promise<CloudGpuPricingEntry[]> {
+  const query = catalogProviderQuery(provider);
+  const url = `/api/admin/cloud/gpu-pricing?provider=${encodeURIComponent(query)}`;
+  const response = await fetch(url, { credentials: "include" });
+  const data = await parse<{ pricing?: Record<string, unknown>[] }>(response);
+  return (data.pricing ?? []).map(mapPricingEntry);
 }
 
 export async function syncGpuCatalog(provider = "digitalocean"): Promise<GpuCatalogSyncResult> {
@@ -158,6 +178,20 @@ function mapCatalogEntry(raw: Record<string, unknown>): CloudGpuCatalogEntry {
     availability: Boolean(raw.availability),
     lastSyncedAt: (raw.last_synced_at as string | null) ?? null,
     metadata: (raw.metadata as Record<string, string>) ?? {},
+  };
+}
+
+function mapPricingEntry(raw: Record<string, unknown>): CloudGpuPricingEntry {
+  return {
+    id: String(raw.id),
+    providerId: String(raw.provider_id),
+    providerName: String(raw.provider_name),
+    gpuName: String(raw.gpu_name),
+    instanceType: String(raw.instance_type),
+    region: String(raw.region),
+    hourlyCost: Number(raw.hourly_cost),
+    availability: Boolean(raw.availability),
+    lastSyncedAt: (raw.last_synced_at as string | null) ?? null,
   };
 }
 

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.api.auth import AuthUser, require_admin
+from backend.gpu.services.aws_catalog_sync import AwsCatalogSyncService
 from backend.gpu.services.digitalocean_api import DigitalOceanApiClient
 from backend.gpu.services.digitalocean_catalog_sync import DigitalOceanCatalogSyncService
 from backend.gpu.services.spawn_preflight import validate_digitalocean_ssh_key
@@ -19,7 +20,7 @@ from backend.services.cloud_provider_credentials import (
     parse_configuration_blob,
     provider_record_is_configured,
 )
-from backend.services.cloud_provider_service import CloudProviderService
+from backend.services.cloud_provider_service import CloudProviderService, normalize_catalog_provider_filter
 
 router = APIRouter(prefix="/admin/cloud", tags=["Admin Cloud GPU"])
 
@@ -37,7 +38,14 @@ class CloudProviderListResponse(BaseModel):
 
 class GpuCatalogResponse(BaseModel):
     success: bool = True
+    provider: Optional[str] = None
     gpus: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class GpuPricingResponse(BaseModel):
+    success: bool = True
+    provider: Optional[str] = None
+    pricing: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class GpuInstancesResponse(BaseModel):
@@ -119,25 +127,32 @@ def list_gpu_catalog(
     db: Session = Depends(get_db),
 ) -> GpuCatalogResponse:
     service = CloudProviderService()
-    gpus = service.list_gpu_catalog(db, provider_name=provider) or []
-    return GpuCatalogResponse(gpus=gpus)
+    provider_filter = normalize_catalog_provider_filter(provider)
+    gpus = service.list_gpu_catalog(db, provider_name=provider_filter) or []
+    return GpuCatalogResponse(
+        provider=provider_filter or "all",
+        gpus=gpus,
+    )
 
 
-@router.post("/gpu-catalog/sync", response_model=CatalogSyncResponse)
-def sync_gpu_catalog(
-    provider: str = "digitalocean",
-    request: Request = ...,
-    admin: AuthUser = Depends(require_admin),
+@router.get("/gpu-pricing", response_model=GpuPricingResponse)
+def list_gpu_pricing(
+    provider: Optional[str] = None,
+    _admin: AuthUser = Depends(require_admin),
     db: Session = Depends(get_db),
-) -> CatalogSyncResponse:
-    name = provider.strip().lower()
-    if name != "digitalocean":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Catalog sync is currently supported for DigitalOcean only.",
-        )
-
+) -> GpuPricingResponse:
     service = CloudProviderService()
+    provider_filter = normalize_catalog_provider_filter(provider)
+    pricing = service.list_gpu_pricing(db, provider_name=provider_filter) or []
+    return GpuPricingResponse(
+        provider=provider_filter or "all",
+        pricing=pricing,
+    )
+
+
+def _run_catalog_sync(db: Session, *, provider_name: str) -> dict[str, Any]:
+    service = CloudProviderService()
+    name = provider_name.strip().lower()
     provider_record = service.get_provider_by_name(db, name)
     if provider_record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found.")
@@ -149,14 +164,44 @@ def sync_gpu_catalog(
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="DigitalOcean credentials not configured.",
+            detail=f"{name} credentials not configured.",
         )
 
-    try:
-        result = DigitalOceanCatalogSyncService().sync(db, provider_record=provider_record)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if name == "digitalocean":
+        try:
+            return DigitalOceanCatalogSyncService().sync(db, provider_record=provider_record)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    if name == "aws":
+        try:
+            return AwsCatalogSyncService().sync(db, provider_record=provider_record)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=f"Catalog sync is not supported for provider '{name}'.",
+    )
+
+
+@router.post("/gpu-catalog/sync", response_model=CatalogSyncResponse)
+def sync_gpu_catalog(
+    provider: str = "digitalocean",
+    request: Request = ...,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CatalogSyncResponse:
+    name = provider.strip().lower()
+    if name in {"", "all", "*"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Select a specific provider to sync the GPU catalog.",
+        )
+
+    result = _run_catalog_sync(db, provider_name=name)
+
+    service = CloudProviderService()
     AdminAuditService().log_action(
         db,
         admin_user_id=admin.id,

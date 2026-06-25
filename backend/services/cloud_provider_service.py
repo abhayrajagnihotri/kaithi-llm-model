@@ -25,6 +25,16 @@ from backend.services.gpu.catalog_seed import DEFAULT_GPU_CATALOG
 logger = logging.getLogger(__name__)
 
 
+def normalize_catalog_provider_filter(provider_name: str | None) -> str | None:
+    """Return provider slug for DB filtering, or None for all providers."""
+    if not provider_name:
+        return None
+    name = provider_name.strip().lower()
+    if name in {"", "all", "*"}:
+        return None
+    return name
+
+
 class CloudProviderService:
     def ensure_providers(self, db: Session) -> list[CloudProvider]:
         """Seed default cloud provider records if missing."""
@@ -120,15 +130,26 @@ class CloudProviderService:
         provider_name: str | None = None,
     ) -> list[dict[str, Any]]:
         self.ensure_providers(db)
+        provider_filter = normalize_catalog_provider_filter(provider_name)
         query = select(GpuCatalog, CloudProvider).join(
             CloudProvider, GpuCatalog.provider_id == CloudProvider.id
         )
-        if provider_name:
-            query = query.where(CloudProvider.provider_name == provider_name.lower())
-        query = query.where(GpuCatalog.availability.is_(True)).order_by(GpuCatalog.hourly_cost)
+        if provider_filter:
+            query = query.where(CloudProvider.provider_name == provider_filter)
+        query = query.where(GpuCatalog.availability.is_(True)).order_by(
+            CloudProvider.provider_name, GpuCatalog.hourly_cost
+        )
 
         rows = db.execute(query).all()
         return [self._catalog_to_dict(catalog, provider) for catalog, provider in rows]
+
+    def list_gpu_pricing(
+        self,
+        db: Session,
+        *,
+        provider_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return [self._pricing_to_dict(entry) for entry in self.list_gpu_catalog(db, provider_name=provider_name)]
 
     def get_catalog_entry(self, db: Session, catalog_id: str) -> GpuCatalog | None:
         return db.get(GpuCatalog, catalog_id)
@@ -244,6 +265,20 @@ class CloudProviderService:
             "availability": catalog.availability,
             "last_synced_at": catalog.last_synced_at.isoformat() if catalog.last_synced_at else None,
             "metadata": metadata,
+        }
+
+    @staticmethod
+    def _pricing_to_dict(catalog_entry: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": catalog_entry["id"],
+            "provider_id": catalog_entry["provider_id"],
+            "provider_name": catalog_entry["provider_name"],
+            "gpu_name": catalog_entry["gpu_name"],
+            "instance_type": catalog_entry["instance_type"],
+            "region": catalog_entry["region"],
+            "hourly_cost": catalog_entry["hourly_cost"],
+            "availability": catalog_entry["availability"],
+            "last_synced_at": catalog_entry.get("last_synced_at"),
         }
 
     @staticmethod

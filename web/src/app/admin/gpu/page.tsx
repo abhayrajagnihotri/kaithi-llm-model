@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
-import { fetchCloudProviders, fetchGpuCatalog, syncGpuCatalog, validateDigitalOceanSshKey } from "@/lib/api/cloud-gpu-client";
+import { fetchCloudProviders, fetchGpuCatalog, fetchGpuPricing, syncGpuCatalog, validateDigitalOceanSshKey } from "@/lib/api/cloud-gpu-client";
 import {
   createGpu,
   deleteGpu,
@@ -40,13 +40,24 @@ import {
 } from "@/lib/api/gpu-lifecycle-client";
 import type {
   BootstrapLogEntry,
+  CatalogProviderFilter,
   CloudGpuCatalogEntry,
+  CloudGpuPricingEntry,
   CloudProvider,
   GpuHealth,
   GpuInstance,
   GpuMetrics,
   GpuPurpose,
 } from "@/types/cloud-gpu";
+
+const CATALOG_VIEW_PROVIDERS: { value: CatalogProviderFilter; label: string }[] = [
+  { value: "all", label: "All Providers" },
+  { value: "aws", label: "AWS" },
+  { value: "digitalocean", label: "DigitalOcean" },
+  { value: "runpod", label: "RunPod" },
+];
+
+const SYNCABLE_CATALOG_PROVIDERS = new Set<CatalogProviderFilter>(["aws", "digitalocean"]);
 
 const TRANSITIONAL = new Set(["CREATING", "PROVISIONING", "BOOTING"]);
 const BOOTSTRAP_ACTIVE = new Set([
@@ -76,12 +87,18 @@ function healthVariant(health: string | null | undefined): "default" | "approved
 export default function AdminGpuPage() {
   const [loadingProviders, setLoadingProviders] = useState(true);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [loadingPricing, setLoadingPricing] = useState(true);
   const [loadingInstances, setLoadingInstances] = useState(true);
   const [providersError, setProvidersError] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [pricingError, setPricingError] = useState<string | null>(null);
   const [instancesError, setInstancesError] = useState<string | null>(null);
   const [cloudProviders, setCloudProviders] = useState<CloudProvider[]>([]);
   const [gpuCatalog, setGpuCatalog] = useState<CloudGpuCatalogEntry[]>([]);
+  const [gpuPricing, setGpuPricing] = useState<CloudGpuPricingEntry[]>([]);
+  const [spawnCatalog, setSpawnCatalog] = useState<CloudGpuCatalogEntry[]>([]);
+  const [loadingSpawnCatalog, setLoadingSpawnCatalog] = useState(false);
+  const [catalogViewProvider, setCatalogViewProvider] = useState<CatalogProviderFilter>("all");
   const [instances, setInstances] = useState<GpuInstance[]>([]);
 
   const [provider, setProvider] = useState("");
@@ -134,11 +151,11 @@ export default function AdminGpuPage() {
     }
   }, []);
 
-  const loadCatalog = useCallback(async () => {
+  const loadCatalogView = useCallback(async (viewProvider: CatalogProviderFilter) => {
     setLoadingCatalog(true);
     setCatalogError(null);
     try {
-      setGpuCatalog(await fetchGpuCatalog());
+      setGpuCatalog(await fetchGpuCatalog(viewProvider));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load GPU catalog.";
       setCatalogError(message);
@@ -148,9 +165,40 @@ export default function AdminGpuPage() {
     }
   }, []);
 
+  const loadPricingView = useCallback(async (viewProvider: CatalogProviderFilter) => {
+    setLoadingPricing(true);
+    setPricingError(null);
+    try {
+      setGpuPricing(await fetchGpuPricing(viewProvider));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to load GPU pricing.";
+      setPricingError(message);
+      toast.error(message);
+    } finally {
+      setLoadingPricing(false);
+    }
+  }, []);
+
+  const loadSpawnCatalogForProvider = useCallback(async (spawnProvider: string) => {
+    if (!spawnProvider) {
+      setSpawnCatalog([]);
+      return;
+    }
+    setLoadingSpawnCatalog(true);
+    try {
+      setSpawnCatalog(await fetchGpuCatalog(spawnProvider));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to load GPU types.";
+      toast.error(message);
+      setSpawnCatalog([]);
+    } finally {
+      setLoadingSpawnCatalog(false);
+    }
+  }, []);
+
   const load = useCallback(async () => {
-    await Promise.all([loadProviders(), loadCatalog(), refreshInstances()]);
-  }, [loadProviders, loadCatalog, refreshInstances]);
+    await Promise.all([loadProviders(), refreshInstances()]);
+  }, [loadProviders, refreshInstances]);
 
   useEffect(() => {
     void load();
@@ -175,10 +223,16 @@ export default function AdminGpuPage() {
     };
   }, [instances, refreshInstances]);
 
-  const catalogForProvider = useMemo(
-    () => gpuCatalog.filter((g) => g.providerName === provider),
-    [gpuCatalog, provider],
-  );
+  useEffect(() => {
+    void loadCatalogView(catalogViewProvider);
+    void loadPricingView(catalogViewProvider);
+  }, [catalogViewProvider, loadCatalogView, loadPricingView]);
+
+  useEffect(() => {
+    void loadSpawnCatalogForProvider(provider);
+  }, [provider, loadSpawnCatalogForProvider]);
+
+  const catalogForProvider = useMemo(() => spawnCatalog, [spawnCatalog]);
 
   useEffect(() => {
     // Reset catalog selection when the provider changes.
@@ -202,11 +256,21 @@ export default function AdminGpuPage() {
   };
 
   const handleSyncCatalog = async () => {
+    if (!SYNCABLE_CATALOG_PROVIDERS.has(catalogViewProvider)) {
+      toast.error("Select AWS or DigitalOcean to sync the GPU catalog.");
+      return;
+    }
     setSyncingCatalog(true);
     setCatalogError(null);
     try {
-      const syncResult = await syncGpuCatalog("digitalocean");
-      setGpuCatalog(syncResult.gpus);
+      const syncResult = await syncGpuCatalog(catalogViewProvider);
+      await Promise.all([
+        loadCatalogView(catalogViewProvider),
+        loadPricingView(catalogViewProvider),
+      ]);
+      if (provider === catalogViewProvider) {
+        await loadSpawnCatalogForProvider(provider);
+      }
       if (syncResult.status === "warning") {
         toast.warning("No new GPU data received. Existing catalog preserved.");
       } else {
@@ -220,6 +284,16 @@ export default function AdminGpuPage() {
       setSyncingCatalog(false);
     }
   };
+
+  const catalogSyncLabel =
+    catalogViewProvider === "aws"
+      ? "Sync from AWS"
+      : catalogViewProvider === "digitalocean"
+        ? "Sync from DigitalOcean"
+        : "Sync catalog";
+
+  const selectClassName =
+    "w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900";
 
   const handleValidateSshKey = async () => {
     setValidatingSshKey(true);
@@ -482,10 +556,10 @@ export default function AdminGpuPage() {
               <div>
                 <label className="mb-1 block text-sm font-medium">GPU Type</label>
                 <select
-                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
+                  className={selectClassName}
                   value={catalogId}
                   onChange={(e) => setCatalogId(e.target.value)}
-                  disabled={!catalogForProvider.length}
+                  disabled={loadingSpawnCatalog || !catalogForProvider.length}
                 >
                   {catalogForProvider.length === 0 ? (
                     <option value="">No GPUs for provider</option>
@@ -790,17 +864,34 @@ export default function AdminGpuPage() {
         {/* Catalog */}
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center justify-between gap-2">
-              <span>GPU Catalog &amp; Pricing</span>
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={syncingCatalog}
-                onClick={() => void handleSyncCatalog()}
-              >
-                <RefreshCw className="h-4 w-4" />
-                Sync from DigitalOcean
-              </Button>
+            <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+              <span>GPU Catalog</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-600 dark:bg-slate-900"
+                  value={catalogViewProvider}
+                  onChange={(e) =>
+                    setCatalogViewProvider(e.target.value as CatalogProviderFilter)
+                  }
+                  disabled={loadingCatalog}
+                >
+                  {CATALOG_VIEW_PROVIDERS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={syncingCatalog}
+                  disabled={!SYNCABLE_CATALOG_PROVIDERS.has(catalogViewProvider)}
+                  onClick={() => void handleSyncCatalog()}
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  {catalogSyncLabel}
+                </Button>
+              </div>
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -813,7 +904,7 @@ export default function AdminGpuPage() {
               <LoadingSpinner label="Loading GPU catalog..." />
             ) : gpuCatalog.length === 0 ? (
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                No GPU types in the catalog yet. Configure a cloud provider to seed available GPUs.
+                No GPU catalog available for this provider
               </p>
             ) : (
             <div className="overflow-x-auto">
@@ -845,6 +936,70 @@ export default function AdminGpuPage() {
                           ? new Date(gpu.lastSyncedAt).toLocaleString()
                           : "—"}
                       </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Pricing */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+              <span>GPU Pricing</span>
+              <select
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-600 dark:bg-slate-900"
+                value={catalogViewProvider}
+                onChange={(e) =>
+                  setCatalogViewProvider(e.target.value as CatalogProviderFilter)
+                }
+                disabled={loadingPricing}
+              >
+                {CATALOG_VIEW_PROVIDERS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {pricingError ? (
+              <p className="mb-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                {pricingError}
+              </p>
+            ) : null}
+            {loadingPricing ? (
+              <LoadingSpinner label="Loading GPU pricing..." />
+            ) : gpuPricing.length === 0 ? (
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                No GPU catalog available for this provider
+              </p>
+            ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-700">
+                    <th className="px-3 py-2">Provider</th>
+                    <th className="px-3 py-2">GPU</th>
+                    <th className="px-3 py-2">Instance</th>
+                    <th className="px-3 py-2">Region</th>
+                    <th className="px-3 py-2">$/hour</th>
+                    <th className="px-3 py-2">Available</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {gpuPricing.map((row) => (
+                    <tr key={row.id} className="border-b border-slate-100 dark:border-slate-800">
+                      <td className="px-3 py-3 uppercase">{row.providerName}</td>
+                      <td className="px-3 py-3">{row.gpuName}</td>
+                      <td className="px-3 py-3 font-mono text-xs">{row.instanceType}</td>
+                      <td className="px-3 py-3">{row.region}</td>
+                      <td className="px-3 py-3">${row.hourlyCost.toFixed(2)}</td>
+                      <td className="px-3 py-3">{row.availability ? "Yes" : "No"}</td>
                     </tr>
                   ))}
                 </tbody>

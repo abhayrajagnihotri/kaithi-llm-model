@@ -139,3 +139,17 @@ export interface GpuCatalogSyncResult {
   preservedExisting: boolean;
   message: string;
 }
+
+export interface CloudGpuPricingEntry {
+  id: string;
+  providerId: string;
+  providerName: string;
+  gpuName: string;
+  instanceType: string;
+  region: string;
+  hourlyCost: number;
+  availability: boolean;
+  lastSyncedAt?: string | null;
+}
+
+export type CatalogProviderFilter = "all" | "aws" | "digitalocean" | "runpod" | "local";
