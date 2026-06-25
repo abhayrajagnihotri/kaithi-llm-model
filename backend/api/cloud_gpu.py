@@ -16,6 +16,7 @@ from backend.models.database import get_db
 from backend.services.admin_audit_service import AdminAuditService
 from backend.services.cloud_provider_credentials import (
     decrypt_credentials_blob,
+    parse_configuration_blob,
     provider_record_is_configured,
 )
 from backend.services.cloud_provider_service import CloudProviderService
@@ -197,9 +198,13 @@ def list_gpu_regions(
         )
 
     credentials = decrypt_credentials_blob(provider_record.encrypted_credentials)
+    configuration = parse_configuration_blob(provider_record.configuration)
     api_token = credentials.get("api_token") or credentials.get("do_token") or ""
+    default_region = (configuration.get("region") or "").strip()
     try:
-        payload = DigitalOceanApiClient(api_token).regions_with_gpu_availability()
+        payload = DigitalOceanApiClient(api_token).regions_with_gpu_availability(
+            default_region=default_region,
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

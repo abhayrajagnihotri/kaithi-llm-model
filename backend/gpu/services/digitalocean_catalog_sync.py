@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.gpu.services.digitalocean_api import DigitalOceanApiClient, DigitalOceanSize
+from backend.gpu.services.digitalocean_api import DigitalOceanApiClient, regions_for_gpu_size
 from backend.models.cloud_provider import CloudProvider
 from backend.models.gpu_catalog import GpuCatalog
 from backend.services.cloud_provider_credentials import (
@@ -19,14 +19,6 @@ from backend.services.cloud_provider_credentials import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _regions_for_size(size: DigitalOceanSize, *, default_region: str) -> tuple[str, ...]:
-    """DigitalOcean /v2/sizes often omits regions for GPU slugs; use configured region."""
-    if size.regions:
-        return size.regions
-    region = (default_region or "").strip()
-    return (region,) if region else ()
 
 
 class DigitalOceanCatalogSyncService:
@@ -79,7 +71,7 @@ class DigitalOceanCatalogSyncService:
 
         planned_keys: list[tuple[str, str]] = []
         for size in gpu_sizes:
-            for region in _regions_for_size(size, default_region=default_region):
+            for region in regions_for_gpu_size(size, default_region=default_region):
                 planned_keys.append((size.slug, region))
 
         if not planned_keys:
@@ -125,7 +117,7 @@ class DigitalOceanCatalogSyncService:
             row.availability = False
 
         for size in gpu_sizes:
-            for region in _regions_for_size(size, default_region=default_region):
+            for region in regions_for_gpu_size(size, default_region=default_region):
                 key = (size.slug, region)
                 seen_keys.add(key)
                 row = db.scalar(

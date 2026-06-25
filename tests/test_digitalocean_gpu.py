@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.gpu.services.digitalocean_api import DigitalOceanSize
+from backend.gpu.services.digitalocean_api import DigitalOceanApiClient, DigitalOceanSize
 from backend.gpu.services.gpu_manager import GpuManagerError
 from backend.gpu.services.spawn_preflight import validate_gpu_spawn
 from backend.models.database import get_db
@@ -177,6 +177,28 @@ def test_catalog_sync_uses_configured_region_when_do_sizes_have_no_regions(
     assert len(body["gpus"]) >= 2
     assert all(g["region"] == "nyc3" for g in body["gpus"] if g.get("external_sku_id"))
     assert all(g["availability"] for g in body["gpus"])
+
+
+def test_size_available_in_region_uses_configured_region_when_do_omits_regions():
+    client = DigitalOceanApiClient("test-token")
+    size = DigitalOceanSize(
+        slug="gpu-h100x1-80gb",
+        description="H100 GPU",
+        vcpus=20,
+        memory_mb=245760,
+        disk_gb=720,
+        price_hourly=3.39,
+        regions=(),
+        gpu_name="NVIDIA H100",
+        vram_gb=80.0,
+    )
+    with patch.object(client, "list_gpu_sizes", return_value=[size]):
+        assert client.size_available_in_region(
+            "gpu-h100x1-80gb", "blr1", default_region="blr1"
+        )
+        assert not client.size_available_in_region(
+            "gpu-h100x1-80gb", "sfo3", default_region="blr1"
+        )
 
 
 @patch("backend.gpu.services.spawn_preflight.DigitalOceanApiClient")

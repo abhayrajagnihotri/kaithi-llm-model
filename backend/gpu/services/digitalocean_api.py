@@ -30,6 +30,14 @@ class DigitalOceanSize:
     vram_gb: float
 
 
+def regions_for_gpu_size(size: DigitalOceanSize, *, default_region: str = "") -> tuple[str, ...]:
+    """Resolve deployable regions when DigitalOcean /v2/sizes omits the regions field."""
+    if size.regions:
+        return size.regions
+    region = (default_region or "").strip()
+    return (region,) if region else ()
+
+
 class DigitalOceanApiClient:
     """Thin wrapper around the DigitalOcean v2 API."""
 
@@ -140,14 +148,36 @@ class DigitalOceanApiClient:
                 return True
         return False
 
-    def size_available_in_region(self, size_slug: str, region: str) -> bool:
+    def size_available_in_region(
+        self,
+        size_slug: str,
+        region: str,
+        *,
+        default_region: str = "",
+    ) -> bool:
         slug = (size_slug or "").strip()
         region_slug = (region or "").strip()
         if not slug or not region_slug:
             return False
+        fallback = (default_region or "").strip()
         for size in self.list_gpu_sizes():
             if size.slug == slug:
-                return region_slug in size.regions
+                resolved = regions_for_gpu_size(
+                    size,
+                    default_region=fallback or region_slug,
+                )
+                available = region_slug in resolved
+                logger.debug(
+                    "DO size region check slug=%s target_region=%s api_regions=%s "
+                    "resolved_regions=%s default_region=%s available=%s",
+                    slug,
+                    region_slug,
+                    list(size.regions),
+                    list(resolved),
+                    fallback or None,
+                    available,
+                )
+                return available
         return False
 
     def get_size(self, size_slug: str) -> DigitalOceanSize | None:
@@ -157,7 +187,7 @@ class DigitalOceanApiClient:
                 return size
         return None
 
-    def regions_with_gpu_availability(self) -> dict[str, Any]:
+    def regions_with_gpu_availability(self, *, default_region: str = "") -> dict[str, Any]:
         """Return regions and GPU sizes with per-region availability."""
         gpu_sizes = self.list_gpu_sizes()
         regions_meta = {r.get("slug"): r for r in self.list_regions() if r.get("slug")}
@@ -165,6 +195,7 @@ class DigitalOceanApiClient:
         region_map: dict[str, dict[str, Any]] = {}
 
         for size in gpu_sizes:
+            resolved_regions = regions_for_gpu_size(size, default_region=default_region)
             size_payloads.append(
                 {
                     "external_sku_id": size.slug,
@@ -174,11 +205,11 @@ class DigitalOceanApiClient:
                     "cpu_cores": size.vcpus,
                     "ram_gb": round(size.memory_mb / 1024.0, 2),
                     "hourly_cost": size.price_hourly,
-                    "regions": list(size.regions),
+                    "regions": list(resolved_regions),
                     "description": size.description,
                 }
             )
-            for region in size.regions:
+            for region in resolved_regions:
                 entry = region_map.setdefault(
                     region,
                     {

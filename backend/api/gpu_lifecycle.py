@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -46,6 +47,7 @@ from backend.services.cloud_provider_service import CloudProviderService
 
 router = APIRouter(prefix="/gpu", tags=["GPU Lifecycle"])
 
+logger = logging.getLogger(__name__)
 _manager = GpuManager()
 
 
@@ -201,6 +203,14 @@ def create_gpu(
     admin: AuthUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> GpuResponse:
+    logger.info(
+        "GPU create request provider=%s catalog_id=%s region=%s instance_type=%s purpose=%s",
+        payload.provider,
+        payload.catalog_id,
+        payload.region,
+        payload.instance_type,
+        payload.purpose,
+    )
     try:
         validate_gpu_spawn(
             db,

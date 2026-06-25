@@ -97,7 +97,21 @@ def _validate_digitalocean_spawn(
             raise GpuManagerError("GPU catalog entry does not belong to DigitalOcean.")
 
     size_slug = (instance_type or (catalog.instance_type if catalog else "") or "").strip()
-    target_region = (region or (catalog.region if catalog else "") or configuration.get("region") or "").strip()
+    configured_region = (configuration.get("region") or "").strip()
+    target_region = (
+        region
+        or (catalog.region if catalog else "")
+        or configured_region
+        or ""
+    ).strip()
+
+    logger.info(
+        "DO spawn pre-flight start catalog_id=%s size_slug=%s target_region=%s configured_region=%s",
+        catalog_id,
+        size_slug,
+        target_region,
+        configured_region,
+    )
 
     if not size_slug:
         raise GpuManagerError("GPU SKU (catalog entry or instance type) is required.")
@@ -115,7 +129,21 @@ def _validate_digitalocean_spawn(
     if not target_region:
         raise GpuManagerError("Region is required for DigitalOcean GPU creation.")
 
-    if not client.size_available_in_region(size_slug, target_region):
+    region_available = client.size_available_in_region(
+        size_slug,
+        target_region,
+        default_region=configured_region,
+    )
+    logger.info(
+        "DO spawn region check size_slug=%s target_region=%s api_regions=%s "
+        "configured_region=%s available=%s",
+        size_slug,
+        target_region,
+        list(live_size.regions),
+        configured_region,
+        region_available,
+    )
+    if not region_available:
         raise GpuManagerError("GPU size not available in selected region.")
 
     if not ssh_key_id:
