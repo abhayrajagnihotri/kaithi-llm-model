@@ -55,9 +55,13 @@ function catalogProviderQuery(provider?: CatalogProviderFilter | string): string
 
 export async function fetchGpuCatalog(
   provider: CatalogProviderFilter | string = "all",
+  computeType?: string,
 ): Promise<CloudGpuCatalogEntry[]> {
   const query = catalogProviderQuery(provider);
-  const url = `/api/admin/cloud/gpu-catalog?provider=${encodeURIComponent(query)}`;
+  let url = `/api/admin/cloud/gpu-catalog?provider=${encodeURIComponent(query)}`;
+  if (computeType && computeType !== "all") {
+    url += `&compute_type=${encodeURIComponent(computeType)}`;
+  }
   const response = await fetch(url, { credentials: "include" });
   const data = await parse<{ gpus?: Record<string, unknown>[] }>(response);
   return (data.gpus ?? []).map(mapCatalogEntry);
@@ -210,6 +214,8 @@ function mapCatalogEntry(raw: Record<string, unknown>): CloudGpuCatalogEntry {
     ramGb: Number(raw.ram_gb),
     region: String(raw.region),
     hourlyCost: Number(raw.hourly_cost),
+    category: (String(raw.category ?? "GPU_PAID") as CloudGpuCatalogEntry["category"]),
+    freeTierEligible: Boolean(raw.free_tier_eligible),
     availability: Boolean(raw.availability),
     lastSyncedAt: (raw.last_synced_at as string | null) ?? null,
     metadata: (raw.metadata as Record<string, string>) ?? {},
@@ -225,6 +231,8 @@ function mapPricingEntry(raw: Record<string, unknown>): CloudGpuPricingEntry {
     instanceType: String(raw.instance_type),
     region: String(raw.region),
     hourlyCost: Number(raw.hourly_cost),
+    category: (String(raw.category ?? "GPU_PAID") as CloudGpuPricingEntry["category"]),
+    freeTierEligible: Boolean(raw.free_tier_eligible),
     availability: Boolean(raw.availability),
     lastSyncedAt: (raw.last_synced_at as string | null) ?? null,
   };

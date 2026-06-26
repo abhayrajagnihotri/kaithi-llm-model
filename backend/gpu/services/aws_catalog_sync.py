@@ -45,6 +45,8 @@ class AwsCatalogSyncService:
                     GpuCatalog.region == region,
                 )
             )
+            category = entry.get("category", "GPU_PAID")
+            free_tier_eligible = bool(entry.get("free_tier_eligible", False))
             if row is None:
                 row = GpuCatalog(
                     provider_id=provider_record.id,
@@ -56,6 +58,8 @@ class AwsCatalogSyncService:
                     ram_gb=entry["ram_gb"],
                     region=region,
                     hourly_cost=entry["hourly_cost"],
+                    category=category,
+                    free_tier_eligible=free_tier_eligible,
                     availability=True,
                     metadata_json=metadata,
                     last_synced_at=synced_at,
@@ -69,6 +73,8 @@ class AwsCatalogSyncService:
                 row.cpu_cores = entry["cpu_cores"]
                 row.ram_gb = entry["ram_gb"]
                 row.hourly_cost = entry["hourly_cost"]
+                row.category = category
+                row.free_tier_eligible = free_tier_eligible
                 row.availability = True
                 row.metadata_json = metadata
                 row.last_synced_at = synced_at

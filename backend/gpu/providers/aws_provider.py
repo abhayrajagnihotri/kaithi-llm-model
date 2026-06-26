@@ -27,6 +27,65 @@ _STATE_MAP: dict[str, ProviderState] = {
     "terminated": ProviderState.TERMINATED,
 }
 
+# EC2 RunInstances error codes -> actionable, UI-friendly messages.
+_RUN_INSTANCES_ERROR_MESSAGES: dict[str, str] = {
+    "InsufficientInstanceCapacity": (
+        "AWS has insufficient capacity for this instance type in the selected "
+        "region/AZ. Try another region or instance type."
+    ),
+    "InstanceLimitExceeded": (
+        "EC2 instance limit reached for this region. Request a quota increase or "
+        "terminate unused instances."
+    ),
+    "VcpuLimitExceeded": (
+        "EC2 vCPU quota exceeded for this instance family. Request a service quota "
+        "increase in the AWS console."
+    ),
+    "InvalidAMIID.NotFound": "The configured AMI was not found in this region.",
+    "InvalidAMIID.Malformed": "The configured AMI ID is malformed.",
+    "InvalidAMIID.Unavailable": "The configured AMI is unavailable in this region.",
+    "InvalidSubnetID.NotFound": "The configured subnet was not found in this region.",
+    "InvalidSubnet": "The configured subnet is invalid for this region.",
+    "InvalidGroup.NotFound": "The configured security group was not found.",
+    "InvalidSecurityGroupID.NotFound": "The configured security group was not found.",
+    "InvalidKeyPair.NotFound": "The configured EC2 key pair was not found in this region.",
+    "UnauthorizedOperation": (
+        "AWS denied this operation. The IAM principal lacks ec2:RunInstances "
+        "permission (or a required resource permission)."
+    ),
+    "AccessDenied": "AWS denied access. Check the IAM permissions for this principal.",
+    "Unsupported": (
+        "This instance type is not supported in the selected region/AZ. Choose a "
+        "different region or instance type."
+    ),
+}
+
+
+def _friendly_run_instances_error(exc: Exception) -> str:
+    """Translate a boto3 ClientError into an actionable message."""
+    code = ""
+    message = str(exc)
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        error = response.get("Error", {}) or {}
+        code = str(error.get("Code", "") or "")
+        message = str(error.get("Message", "") or message)
+
+    friendly = _RUN_INSTANCES_ERROR_MESSAGES.get(code)
+    if friendly:
+        return f"{friendly} (AWS: {code})"
+    # Instance type availability surfaces under a few generic codes.
+    if code in {"InvalidParameterValue", "InvalidParameterCombination"} and (
+        "instance type" in message.lower() or "instancetype" in message.lower()
+    ):
+        return (
+            "This instance type is not available in the selected region. "
+            f"(AWS: {code}: {message})"
+        )
+    if code:
+        return f"AWS run_instances failed ({code}): {message}"
+    return f"AWS run_instances failed: {message}"
+
 
 class AwsGpuProvider(GpuProvider):
     provider_name = "aws"
@@ -80,11 +139,15 @@ class AwsGpuProvider(GpuProvider):
         from botocore.exceptions import BotoCoreError, ClientError
 
         extra = self.creds.extra
-        ami_id = extra.get("ami_id")
+        category = str(request.extra.get("category", "GPU_PAID") or "GPU_PAID").upper()
+        is_cpu = category in {"CPU_FREE_TIER", "CPU_PAID"}
+        # CPU compute can use a lightweight CPU AMI when configured; otherwise
+        # fall back to the standard (GPU) AMI.
+        ami_id = (extra.get("cpu_ami_id") if is_cpu else "") or extra.get("ami_id")
         subnet_id = extra.get("subnet_id")
         sg_id = extra.get("security_group_id")
         if not ami_id:
-            raise GpuProviderError("AWS GPU AMI ID is required (extra.ami_id).")
+            raise GpuProviderError("AWS AMI ID is required (extra.ami_id).")
         if not subnet_id or not sg_id:
             raise GpuProviderError("AWS subnet_id and security_group_id are required.")
 
@@ -127,7 +190,7 @@ class AwsGpuProvider(GpuProvider):
         try:
             response = ec2.run_instances(**params)
         except (ClientError, BotoCoreError) as exc:
-            raise GpuProviderError(f"AWS run_instances failed: {exc}") from exc
+            raise GpuProviderError(_friendly_run_instances_error(exc)) from exc
 
         instances = response.get("Instances", [])
         if not instances:

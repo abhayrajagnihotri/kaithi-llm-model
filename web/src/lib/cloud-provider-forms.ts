@@ -105,6 +105,15 @@ export const CLOUD_PROVIDER_FORMS: Record<string, CloudProviderFormDef> = {
         scope: "configuration",
         required: true,
         placeholder: "ami-xxxxxxxx",
+        hint: "Default AMI used for GPU instances",
+      },
+      {
+        key: "cpu_ami_id",
+        label: "CPU AMI ID (optional)",
+        kind: "text",
+        scope: "configuration",
+        placeholder: "ami-xxxxxxxx",
+        hint: "AMI for Free Tier / paid CPU instances. Falls back to the GPU AMI if blank.",
       },
       {
         key: "subnet_id",

@@ -90,6 +90,7 @@ def _credentials_from_record(record) -> ProviderCredentials:
             region=config_json.get("region") or creds_json.get("region"),
             extra={
                 "ami_id": config_json.get("ami_id", ""),
+                "cpu_ami_id": config_json.get("cpu_ami_id", ""),
                 "subnet_id": config_json.get("subnet_id", ""),
                 "security_group_id": config_json.get("security_group_id", ""),
                 "key_name": config_json.get("key_name", ""),
@@ -147,6 +148,7 @@ def _credentials_from_settings(name: str) -> ProviderCredentials:
             region=s.aws_region,
             extra={
                 "ami_id": s.aws_gpu_ami_id,
+                "cpu_ami_id": getattr(s, "aws_cpu_ami_id", "") or "",
                 "subnet_id": s.aws_subnet_id,
                 "security_group_id": s.aws_security_group_id,
                 "key_name": s.aws_key_name,

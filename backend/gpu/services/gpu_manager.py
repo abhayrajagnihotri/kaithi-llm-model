@@ -150,6 +150,8 @@ class GpuManager:
             if record.catalog_id:
                 catalog = db.get(GpuCatalog, record.catalog_id)
                 if catalog is not None:
+                    spawn_extra["category"] = catalog.category
+                    spawn_extra["free_tier_eligible"] = catalog.free_tier_eligible
                     if catalog.external_sku_id:
                         spawn_extra["external_sku_id"] = catalog.external_sku_id
                     if catalog.metadata_json:

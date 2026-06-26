@@ -44,11 +44,17 @@ import type {
   CloudGpuCatalogEntry,
   CloudGpuPricingEntry,
   CloudProvider,
+  ComputeType,
   GpuHealth,
   GpuInstance,
   GpuMetrics,
   GpuPurpose,
 } from "@/types/cloud-gpu";
+
+const COMPUTE_TYPE_OPTIONS: { value: ComputeType; label: string }[] = [
+  { value: "cpu_free_tier", label: "Free Tier CPU" },
+  { value: "gpu", label: "GPU Compute" },
+];
 
 const CATALOG_VIEW_PROVIDERS: { value: CatalogProviderFilter; label: string }[] = [
   { value: "all", label: "All Providers" },
@@ -107,6 +113,7 @@ export default function AdminGpuPage() {
   const [instances, setInstances] = useState<GpuInstance[]>([]);
 
   const [provider, setProvider] = useState("");
+  const [computeType, setComputeType] = useState<ComputeType>("gpu");
   const [catalogId, setCatalogId] = useState("");
   const [name, setName] = useState("");
   const [purpose, setPurpose] = useState<GpuPurpose>("TRAINING");
@@ -184,22 +191,25 @@ export default function AdminGpuPage() {
     }
   }, []);
 
-  const loadSpawnCatalogForProvider = useCallback(async (spawnProvider: string) => {
-    if (!spawnProvider) {
-      setSpawnCatalog([]);
-      return;
-    }
-    setLoadingSpawnCatalog(true);
-    try {
-      setSpawnCatalog(await fetchGpuCatalog(spawnProvider));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to load GPU types.";
-      toast.error(message);
-      setSpawnCatalog([]);
-    } finally {
-      setLoadingSpawnCatalog(false);
-    }
-  }, []);
+  const loadSpawnCatalogForProvider = useCallback(
+    async (spawnProvider: string, spawnComputeType: ComputeType) => {
+      if (!spawnProvider) {
+        setSpawnCatalog([]);
+        return;
+      }
+      setLoadingSpawnCatalog(true);
+      try {
+        setSpawnCatalog(await fetchGpuCatalog(spawnProvider, spawnComputeType));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Failed to load instances.";
+        toast.error(message);
+        setSpawnCatalog([]);
+      } finally {
+        setLoadingSpawnCatalog(false);
+      }
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
     await Promise.all([loadProviders(), refreshInstances()]);
@@ -234,10 +244,15 @@ export default function AdminGpuPage() {
   }, [catalogViewProvider, loadCatalogView, loadPricingView]);
 
   useEffect(() => {
-    void loadSpawnCatalogForProvider(provider);
-  }, [provider, loadSpawnCatalogForProvider]);
+    void loadSpawnCatalogForProvider(provider, computeType);
+  }, [provider, computeType, loadSpawnCatalogForProvider]);
 
   const catalogForProvider = useMemo(() => spawnCatalog, [spawnCatalog]);
+
+  const selectedSpawnEntry = useMemo(
+    () => catalogForProvider.find((g) => g.id === catalogId),
+    [catalogForProvider, catalogId],
+  );
 
   useEffect(() => {
     // Reset catalog selection when the provider changes.
@@ -274,7 +289,7 @@ export default function AdminGpuPage() {
         loadPricingView(catalogViewProvider),
       ]);
       if (provider === catalogViewProvider) {
-        await loadSpawnCatalogForProvider(provider);
+        await loadSpawnCatalogForProvider(provider, computeType);
       }
       if (syncResult.status === "warning") {
         toast.warning("No new GPU data received. Existing catalog preserved.");
@@ -559,7 +574,23 @@ export default function AdminGpuPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-sm font-medium">GPU Type</label>
+                <label className="mb-1 block text-sm font-medium">Compute Type</label>
+                <select
+                  className={selectClassName}
+                  value={computeType}
+                  onChange={(e) => setComputeType(e.target.value as ComputeType)}
+                >
+                  {COMPUTE_TYPE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium">
+                  {computeType === "cpu_free_tier" ? "CPU Instance" : "GPU Type"}
+                </label>
                 <select
                   className={selectClassName}
                   value={catalogId}
@@ -567,15 +598,37 @@ export default function AdminGpuPage() {
                   disabled={loadingSpawnCatalog || !catalogForProvider.length}
                 >
                   {catalogForProvider.length === 0 ? (
-                    <option value="">No GPUs for provider</option>
+                    <option value="">
+                      {computeType === "cpu_free_tier"
+                        ? "No CPU instances for provider"
+                        : "No GPUs for provider"}
+                    </option>
                   ) : (
                     catalogForProvider.map((g) => (
                       <option key={g.id} value={g.id}>
-                        {g.gpuName} · {g.instanceType} · {g.region} · ${g.hourlyCost.toFixed(2)}/hr
+                        {g.category === "CPU_FREE_TIER"
+                          ? `${g.gpuName} · ${g.instanceType} · ${g.region} · Free Tier Available`
+                          : `${g.gpuName} - ${g.instanceType} · ${g.region} · $${g.hourlyCost.toFixed(2)}/hour`}
                       </option>
                     ))
                   )}
                 </select>
+                {selectedSpawnEntry ? (
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {selectedSpawnEntry.freeTierEligible ? (
+                      <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                        Free Tier Available
+                      </span>
+                    ) : (
+                      <span>
+                        <span className="font-medium text-amber-600 dark:text-amber-400">
+                          Paid GPU
+                        </span>{" "}
+                        — Estimated hourly cost: ${selectedSpawnEntry.hourlyCost.toFixed(2)}/hour
+                      </span>
+                    )}
+                  </p>
+                ) : null}
               </div>
               <div>
                 <label className="mb-1 block text-sm font-medium">Purpose</label>
@@ -919,6 +972,7 @@ export default function AdminGpuPage() {
                     <th className="px-3 py-2">Provider</th>
                     <th className="px-3 py-2">GPU</th>
                     <th className="px-3 py-2">Instance</th>
+                    <th className="px-3 py-2">Category</th>
                     <th className="px-3 py-2">SKU</th>
                     <th className="px-3 py-2">VRAM</th>
                     <th className="px-3 py-2">Region</th>
@@ -932,6 +986,11 @@ export default function AdminGpuPage() {
                       <td className="px-3 py-3 uppercase">{gpu.providerName}</td>
                       <td className="px-3 py-3">{gpu.gpuName}</td>
                       <td className="px-3 py-3 font-mono text-xs">{gpu.instanceType}</td>
+                      <td className="px-3 py-3">
+                        <Badge variant={gpu.freeTierEligible ? "approved" : "secondary"}>
+                          {gpu.freeTierEligible ? "Free Tier" : gpu.category.replace(/_/g, " ")}
+                        </Badge>
+                      </td>
                       <td className="px-3 py-3 font-mono text-xs">{gpu.externalSkuId ?? "—"}</td>
                       <td className="px-3 py-3">{gpu.vramGb} GB</td>
                       <td className="px-3 py-3">{gpu.region}</td>

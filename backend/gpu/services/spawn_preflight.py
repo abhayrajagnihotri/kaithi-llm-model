@@ -15,7 +15,12 @@ from backend.gpu.services.gcp_api import GcpComputeClient
 from backend.gpu.domain import GpuProviderError
 from backend.gpu.services.gpu_manager import GpuManagerError
 from backend.models.cloud_provider import CloudProvider
-from backend.models.gpu_catalog import GpuCatalog
+from backend.models.gpu_catalog import (
+    CATEGORY_CPU_FREE_TIER,
+    CATEGORY_CPU_PAID,
+    CATEGORY_GPU_PAID,
+    GpuCatalog,
+)
 from backend.services.cloud_provider_credentials import (
     decrypt_credentials_blob,
     parse_configuration_blob,
@@ -23,6 +28,9 @@ from backend.services.cloud_provider_credentials import (
 )
 
 logger = logging.getLogger(__name__)
+
+# EC2 instance types that AWS Free Tier covers (CPU compute only).
+AWS_FREE_TIER_INSTANCE_TYPES = frozenset({"t2.micro", "t3.micro"})
 
 
 def validate_gpu_spawn(
@@ -73,10 +81,92 @@ def validate_gpu_spawn(
         )
         return
 
+    if name == "aws":
+        _validate_aws_spawn(
+            db,
+            provider_record=provider_record,
+            catalog_id=catalog_id,
+            instance_type=instance_type,
+        )
+        return
+
     driver = create_provider(name, cloud_provider_record=provider_record)
     result = driver.validate_connection()
     if not result.get("ok"):
         raise GpuManagerError(str(result.get("message") or f"{name} credentials invalid."))
+
+
+def _validate_aws_spawn(
+    db: Session,
+    *,
+    provider_record: CloudProvider,
+    catalog_id: str | None,
+    instance_type: str | None,
+) -> None:
+    """Validate an AWS EC2 spawn.
+
+    Compute category decides whether Free Tier validation applies:
+      - GPU_PAID      -> paid provisioning, skip Free Tier validation
+      - CPU_PAID      -> paid provisioning, skip Free Tier validation
+      - CPU_FREE_TIER -> apply Free Tier validation
+    """
+    catalog: GpuCatalog | None = None
+    if catalog_id:
+        catalog = db.get(GpuCatalog, catalog_id)
+        if catalog is None:
+            raise GpuManagerError("GPU catalog entry not found.")
+        if catalog.provider_id != provider_record.id:
+            raise GpuManagerError("GPU catalog entry does not belong to AWS.")
+        if not catalog.availability:
+            raise GpuManagerError("Selected compute catalog entry is not available.")
+
+    category = (catalog.category if catalog else CATEGORY_GPU_PAID) or CATEGORY_GPU_PAID
+    resolved_instance_type = (
+        instance_type or (catalog.instance_type if catalog else "") or ""
+    ).strip()
+    if not resolved_instance_type:
+        raise GpuManagerError("Instance type (catalog entry or instance type) is required.")
+
+    # Credentials must be valid for every category before we attempt to launch.
+    driver = create_provider("aws", cloud_provider_record=provider_record)
+    result = driver.validate_connection()
+    if not result.get("ok"):
+        raise GpuManagerError(str(result.get("message") or "AWS credentials invalid."))
+
+    if category == CATEGORY_GPU_PAID:
+        # Paid GPU compute — never apply Free Tier validation.
+        logger.info(
+            "AWS GPU spawn pre-flight passed (paid GPU) instance_type=%s",
+            resolved_instance_type,
+        )
+        return
+
+    if category == CATEGORY_CPU_PAID:
+        # Paid CPU compute — allowed without Free Tier validation.
+        logger.info(
+            "AWS CPU spawn pre-flight passed (paid CPU) instance_type=%s",
+            resolved_instance_type,
+        )
+        return
+
+    if category == CATEGORY_CPU_FREE_TIER:
+        free_tier_eligible = bool(catalog.free_tier_eligible) if catalog else False
+        if not free_tier_eligible:
+            raise GpuManagerError(
+                "Selected instance is marked Free Tier but is not Free Tier eligible."
+            )
+        if resolved_instance_type not in AWS_FREE_TIER_INSTANCE_TYPES:
+            raise GpuManagerError(
+                f"Instance type '{resolved_instance_type}' is not AWS Free Tier eligible. "
+                f"Free Tier supports: {', '.join(sorted(AWS_FREE_TIER_INSTANCE_TYPES))}."
+            )
+        logger.info(
+            "AWS CPU spawn pre-flight passed (Free Tier) instance_type=%s",
+            resolved_instance_type,
+        )
+        return
+
+    raise GpuManagerError(f"Unknown compute category '{category}' for AWS spawn.")
 
 
 def _validate_digitalocean_spawn(

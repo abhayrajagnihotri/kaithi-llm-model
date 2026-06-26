@@ -125,12 +125,18 @@ def configure_provider_credentials(
 @router.get("/gpu-catalog", response_model=GpuCatalogResponse)
 def list_gpu_catalog(
     provider: Optional[str] = None,
+    compute_type: Optional[str] = None,
     _admin: AuthUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> GpuCatalogResponse:
     service = CloudProviderService()
     provider_filter = normalize_catalog_provider_filter(provider)
-    gpus = service.list_gpu_catalog(db, provider_name=provider_filter) or []
+    gpus = (
+        service.list_gpu_catalog(
+            db, provider_name=provider_filter, compute_type=compute_type
+        )
+        or []
+    )
     return GpuCatalogResponse(
         provider=provider_filter or "all",
         gpus=gpus,
@@ -140,12 +146,18 @@ def list_gpu_catalog(
 @router.get("/gpu-pricing", response_model=GpuPricingResponse)
 def list_gpu_pricing(
     provider: Optional[str] = None,
+    compute_type: Optional[str] = None,
     _admin: AuthUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> GpuPricingResponse:
     service = CloudProviderService()
     provider_filter = normalize_catalog_provider_filter(provider)
-    pricing = service.list_gpu_pricing(db, provider_name=provider_filter) or []
+    pricing = (
+        service.list_gpu_pricing(
+            db, provider_name=provider_filter, compute_type=compute_type
+        )
+        or []
+    )
     return GpuPricingResponse(
         provider=provider_filter or "all",
         pricing=pricing,

@@ -10,7 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models.cloud_provider import CloudProvider, CloudProviderStatus
-from backend.models.gpu_catalog import GpuCatalog
+from backend.models.gpu_catalog import (
+    CATEGORY_CPU_FREE_TIER,
+    CATEGORY_CPU_PAID,
+    CATEGORY_GPU_PAID,
+    GpuCatalog,
+)
 from backend.models.gpu_instance import GpuInstanceRecord, GpuInstanceStatus
 from backend.services.cloud_provider_credentials import (
     decrypt_credentials_blob,
@@ -35,6 +40,30 @@ def normalize_catalog_provider_filter(provider_name: str | None) -> str | None:
     if name in {"gcp", "google", "googlecloud"}:
         return "google_cloud"
     return name
+
+
+def normalize_compute_type_filter(compute_type: str | None) -> list[str] | None:
+    """Map a UI compute-type selection onto the catalog categories to show.
+
+    Returns ``None`` (no category filter) for "all"/empty so existing callers
+    keep their current behaviour.
+    """
+    if not compute_type:
+        return None
+    value = compute_type.strip().lower().replace("-", "_")
+    if value in {"", "all", "*"}:
+        return None
+    if value in {"cpu_free_tier", "free_tier", "free_tier_cpu", "cpu_free"}:
+        return [CATEGORY_CPU_FREE_TIER]
+    if value in {"gpu", "gpu_compute", "gpu_paid"}:
+        return [CATEGORY_GPU_PAID]
+    if value in {"cpu", "cpu_paid"}:
+        return [CATEGORY_CPU_FREE_TIER, CATEGORY_CPU_PAID]
+    # Allow passing an explicit category value through unchanged.
+    upper = compute_type.strip().upper()
+    if upper in {CATEGORY_CPU_FREE_TIER, CATEGORY_CPU_PAID, CATEGORY_GPU_PAID}:
+        return [upper]
+    return None
 
 
 class CloudProviderService:
@@ -69,6 +98,8 @@ class CloudProviderService:
                 ram_gb=entry["ram_gb"],
                 region=entry["region"],
                 hourly_cost=entry["hourly_cost"],
+                category=entry.get("category", CATEGORY_GPU_PAID),
+                free_tier_eligible=bool(entry.get("free_tier_eligible", False)),
                 metadata_json=entry.get("metadata_json"),
             )
             db.add(catalog)
@@ -130,14 +161,18 @@ class CloudProviderService:
         db: Session,
         *,
         provider_name: str | None = None,
+        compute_type: str | None = None,
     ) -> list[dict[str, Any]]:
         self.ensure_providers(db)
         provider_filter = normalize_catalog_provider_filter(provider_name)
+        category_filter = normalize_compute_type_filter(compute_type)
         query = select(GpuCatalog, CloudProvider).join(
             CloudProvider, GpuCatalog.provider_id == CloudProvider.id
         )
         if provider_filter:
             query = query.where(CloudProvider.provider_name == provider_filter)
+        if category_filter:
+            query = query.where(GpuCatalog.category.in_(category_filter))
         query = query.where(GpuCatalog.availability.is_(True)).order_by(
             CloudProvider.provider_name, GpuCatalog.hourly_cost
         )
@@ -150,8 +185,14 @@ class CloudProviderService:
         db: Session,
         *,
         provider_name: str | None = None,
+        compute_type: str | None = None,
     ) -> list[dict[str, Any]]:
-        return [self._pricing_to_dict(entry) for entry in self.list_gpu_catalog(db, provider_name=provider_name)]
+        return [
+            self._pricing_to_dict(entry)
+            for entry in self.list_gpu_catalog(
+                db, provider_name=provider_name, compute_type=compute_type
+            )
+        ]
 
     def get_catalog_entry(self, db: Session, catalog_id: str) -> GpuCatalog | None:
         return db.get(GpuCatalog, catalog_id)
@@ -264,6 +305,8 @@ class CloudProviderService:
             "ram_gb": catalog.ram_gb,
             "region": catalog.region,
             "hourly_cost": catalog.hourly_cost,
+            "category": catalog.category,
+            "free_tier_eligible": catalog.free_tier_eligible,
             "availability": catalog.availability,
             "last_synced_at": catalog.last_synced_at.isoformat() if catalog.last_synced_at else None,
             "metadata": metadata,
@@ -279,6 +322,8 @@ class CloudProviderService:
             "instance_type": catalog_entry["instance_type"],
             "region": catalog_entry["region"],
             "hourly_cost": catalog_entry["hourly_cost"],
+            "category": catalog_entry["category"],
+            "free_tier_eligible": catalog_entry["free_tier_eligible"],
             "availability": catalog_entry["availability"],
             "last_synced_at": catalog_entry.get("last_synced_at"),
         }

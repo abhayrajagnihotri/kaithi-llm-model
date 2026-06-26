@@ -16,6 +16,15 @@ def _new_id() -> str:
     return str(uuid.uuid4())
 
 
+# Compute instance categories. Drives Free Tier validation vs paid provisioning.
+CATEGORY_CPU_FREE_TIER = "CPU_FREE_TIER"
+CATEGORY_CPU_PAID = "CPU_PAID"
+CATEGORY_GPU_PAID = "GPU_PAID"
+GPU_CATALOG_CATEGORIES = frozenset(
+    {CATEGORY_CPU_FREE_TIER, CATEGORY_CPU_PAID, CATEGORY_GPU_PAID}
+)
+
+
 class GpuCatalog(Base):
     __tablename__ = "gpu_catalog"
 
@@ -31,6 +40,10 @@ class GpuCatalog(Base):
     ram_gb: Mapped[float] = mapped_column(Float, nullable=False, default=16.0)
     region: Mapped[str] = mapped_column(String(64), nullable=False)
     hourly_cost: Mapped[float] = mapped_column(Float, nullable=False)
+    category: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=CATEGORY_GPU_PAID, index=True
+    )
+    free_tier_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     availability: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     metadata_json: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
     last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

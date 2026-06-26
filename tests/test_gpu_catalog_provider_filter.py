@@ -8,7 +8,11 @@ from fastapi.testclient import TestClient
 
 from backend.gpu.services.aws_catalog_sync import AwsCatalogSyncService
 from backend.models.database import get_db
-from backend.services.cloud_provider_service import CloudProviderService, normalize_catalog_provider_filter
+from backend.services.cloud_provider_service import (
+    CloudProviderService,
+    normalize_catalog_provider_filter,
+    normalize_compute_type_filter,
+)
 
 
 @pytest.fixture
@@ -145,3 +149,112 @@ def test_aws_catalog_sync_endpoint(db_session, gpu_api_client):
     assert body["gpus"]
     assert all(row["provider_name"] == "aws" for row in body["gpus"])
     assert any(row["region"] == "us-west-2" for row in body["gpus"])
+
+
+def test_normalize_compute_type_filter():
+    assert normalize_compute_type_filter(None) is None
+    assert normalize_compute_type_filter("all") is None
+    assert normalize_compute_type_filter("cpu_free_tier") == ["CPU_FREE_TIER"]
+    assert normalize_compute_type_filter("free_tier") == ["CPU_FREE_TIER"]
+    assert normalize_compute_type_filter("gpu") == ["GPU_PAID"]
+    assert normalize_compute_type_filter("gpu_compute") == ["GPU_PAID"]
+    assert normalize_compute_type_filter("cpu") == ["CPU_FREE_TIER", "CPU_PAID"]
+    assert normalize_compute_type_filter("GPU_PAID") == ["GPU_PAID"]
+
+
+def test_catalog_exposes_category_and_free_tier_fields(db_session):
+    service = CloudProviderService()
+    service.ensure_providers(db_session)
+
+    aws_catalog = service.list_gpu_catalog(db_session, provider_name="aws")
+    assert aws_catalog
+    assert all("category" in row and "free_tier_eligible" in row for row in aws_catalog)
+
+    free_tier = [row for row in aws_catalog if row["category"] == "CPU_FREE_TIER"]
+    gpu_paid = [row for row in aws_catalog if row["category"] == "GPU_PAID"]
+    assert free_tier, "expected at least one Free Tier CPU entry"
+    assert gpu_paid, "expected at least one paid GPU entry"
+    assert all(row["free_tier_eligible"] is True for row in free_tier)
+    assert all(row["free_tier_eligible"] is False for row in gpu_paid)
+
+
+def test_compute_type_filter_splits_cpu_and_gpu(db_session):
+    service = CloudProviderService()
+    service.ensure_providers(db_session)
+
+    cpu_only = service.list_gpu_catalog(
+        db_session, provider_name="aws", compute_type="cpu_free_tier"
+    )
+    gpu_only = service.list_gpu_catalog(
+        db_session, provider_name="aws", compute_type="gpu"
+    )
+
+    assert cpu_only
+    assert gpu_only
+    assert all(row["category"] == "CPU_FREE_TIER" for row in cpu_only)
+    assert all(row["category"] == "GPU_PAID" for row in gpu_only)
+
+
+def test_aws_spawn_validation_by_category(db_session, monkeypatch):
+    from backend.gpu.services import spawn_preflight
+    from backend.gpu.services.gpu_manager import GpuManagerError
+
+    service = CloudProviderService()
+    service.ensure_providers(db_session)
+    _configure_aws(db_session)
+
+    class _StubDriver:
+        def validate_connection(self):
+            return {"ok": True, "message": "ok", "details": {}}
+
+    monkeypatch.setattr(
+        spawn_preflight, "create_provider", lambda *a, **k: _StubDriver()
+    )
+
+    catalog = service.list_gpu_catalog(db_session, provider_name="aws")
+    gpu_entry = next(row for row in catalog if row["category"] == "GPU_PAID")
+    free_tier_entry = next(row for row in catalog if row["category"] == "CPU_FREE_TIER")
+
+    # GPU compute: must NOT apply Free Tier validation — passes.
+    spawn_preflight.validate_gpu_spawn(
+        db_session, provider_name="aws", catalog_id=gpu_entry["id"]
+    )
+
+    # Free Tier CPU with an eligible instance type — passes.
+    spawn_preflight.validate_gpu_spawn(
+        db_session, provider_name="aws", catalog_id=free_tier_entry["id"]
+    )
+
+    # Free Tier CPU but instance type overridden to a non-eligible type — rejected.
+    with pytest.raises(GpuManagerError):
+        spawn_preflight.validate_gpu_spawn(
+            db_session,
+            provider_name="aws",
+            catalog_id=free_tier_entry["id"],
+            instance_type="m5.large",
+        )
+
+
+def test_friendly_run_instances_error_maps_known_codes():
+    from backend.gpu.providers.aws_provider import _friendly_run_instances_error
+
+    class _FakeClientError(Exception):
+        def __init__(self, code: str, message: str):
+            super().__init__(message)
+            self.response = {"Error": {"Code": code, "Message": message}}
+
+    capacity = _friendly_run_instances_error(
+        _FakeClientError("InsufficientInstanceCapacity", "no capacity")
+    )
+    assert "insufficient capacity" in capacity.lower()
+    assert "InsufficientInstanceCapacity" in capacity
+
+    quota = _friendly_run_instances_error(
+        _FakeClientError("VcpuLimitExceeded", "quota")
+    )
+    assert "quota" in quota.lower()
+
+    denied = _friendly_run_instances_error(
+        _FakeClientError("UnauthorizedOperation", "nope")
+    )
+    assert "denied" in denied.lower()

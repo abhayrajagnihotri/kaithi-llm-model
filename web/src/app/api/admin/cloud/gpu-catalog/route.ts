@@ -8,8 +8,13 @@ export async function GET(request: NextRequest) {
   try {
     await requireAdmin();
     const provider = request.nextUrl.searchParams.get("provider");
-    const path = provider
-      ? `/admin/cloud/gpu-catalog?provider=${encodeURIComponent(provider)}`
+    const computeType = request.nextUrl.searchParams.get("compute_type");
+    const params = new URLSearchParams();
+    if (provider) params.set("provider", provider);
+    if (computeType) params.set("compute_type", computeType);
+    const queryString = params.toString();
+    const path = queryString
+      ? `/admin/cloud/gpu-catalog?${queryString}`
       : "/admin/cloud/gpu-catalog";
     const { response, data } = await backendFetchJson(path);
 

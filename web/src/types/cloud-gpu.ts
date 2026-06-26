@@ -7,6 +7,10 @@ export interface CloudProvider {
   createdAt: string | null;
 }
 
+export type ComputeCategory = "CPU_FREE_TIER" | "CPU_PAID" | "GPU_PAID";
+
+export type ComputeType = "cpu_free_tier" | "gpu";
+
 export interface CloudGpuCatalogEntry {
   id: string;
   providerId: string;
@@ -19,6 +23,8 @@ export interface CloudGpuCatalogEntry {
   ramGb: number;
   region: string;
   hourlyCost: number;
+  category: ComputeCategory;
+  freeTierEligible: boolean;
   availability: boolean;
   lastSyncedAt?: string | null;
   metadata: Record<string, string>;
@@ -148,6 +154,8 @@ export interface CloudGpuPricingEntry {
   instanceType: string;
   region: string;
   hourlyCost: number;
+  category: ComputeCategory;
+  freeTierEligible: boolean;
   availability: boolean;
   lastSyncedAt?: string | null;
 }
