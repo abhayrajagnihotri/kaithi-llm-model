@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 # EC2 instance types that AWS Free Tier covers (CPU compute only).
 AWS_FREE_TIER_INSTANCE_TYPES = frozenset({"t2.micro", "t3.micro"})
+# GCP Always Free e2-micro (eligible in us-central1, us-east1, us-west1).
+GCP_FREE_TIER_MACHINE_TYPES = frozenset({"e2-micro"})
 
 
 def validate_gpu_spawn(
@@ -308,7 +310,9 @@ def _validate_google_cloud_spawn(
 
     machine_type = (instance_type or "").strip()
     if not machine_type:
-        raise GpuManagerError("GPU machine type (catalog entry or instance type) is required.")
+        raise GpuManagerError("Machine type (catalog entry or instance type) is required.")
+
+    category = (catalog.category if catalog else CATEGORY_GPU_PAID) or CATEGORY_GPU_PAID
 
     client = GcpComputeClient(
         service_account_json=service_account_json,
@@ -320,25 +324,65 @@ def _validate_google_cloud_spawn(
     if not validation.get("ok"):
         raise GpuManagerError(str(validation.get("message") or "Google Cloud credentials invalid."))
 
-    accelerator_type = str(metadata.get("accelerator_type") or "").strip()
-    if accelerator_type and not client.accelerator_available(accelerator_type):
-        raise GpuManagerError(
-            f"GPU accelerator '{accelerator_type}' is not available in zone {target_zone}."
+    if category == CATEGORY_GPU_PAID:
+        accelerator_type = str(metadata.get("accelerator_type") or "").strip()
+        if accelerator_type and not client.accelerator_available(accelerator_type):
+            raise GpuManagerError(
+                f"GPU accelerator '{accelerator_type}' is not available in zone {target_zone}."
+            )
+
+        quota_warning = client.check_gpu_quota_warning()
+        if quota_warning:
+            raise GpuManagerError(quota_warning)
+
+        if region and region.strip() and region.strip() not in {configured_region, target_zone}:
+            raise GpuManagerError(
+                "Selected region/zone is not supported for Google Cloud GPU creation."
+            )
+
+        logger.info(
+            "Google Cloud GPU spawn pre-flight passed machine_type=%s zone=%s accelerator=%s",
+            machine_type,
+            target_zone,
+            accelerator_type or "built-in",
         )
+        return
 
-    quota_warning = client.check_gpu_quota_warning()
-    if quota_warning:
-        raise GpuManagerError(quota_warning)
+    if category == CATEGORY_CPU_PAID:
+        if region and region.strip() and region.strip() not in {configured_region, target_zone}:
+            raise GpuManagerError(
+                "Selected region/zone is not supported for Google Cloud CPU creation."
+            )
+        logger.info(
+            "Google Cloud CPU spawn pre-flight passed (paid CPU) machine_type=%s zone=%s",
+            machine_type,
+            target_zone,
+        )
+        return
 
-    if region and region.strip() and region.strip() not in {configured_region, target_zone}:
-        raise GpuManagerError("Selected region/zone is not supported for Google Cloud GPU creation.")
+    if category == CATEGORY_CPU_FREE_TIER:
+        free_tier_eligible = bool(catalog.free_tier_eligible) if catalog else False
+        if not free_tier_eligible:
+            raise GpuManagerError(
+                "Selected instance is marked Free Tier but is not Free Tier eligible."
+            )
+        if machine_type not in GCP_FREE_TIER_MACHINE_TYPES:
+            raise GpuManagerError(
+                f"Machine type '{machine_type}' is not GCP Free Tier eligible. "
+                f"Free Tier supports: {', '.join(sorted(GCP_FREE_TIER_MACHINE_TYPES))}."
+            )
+        if region and region.strip() and region.strip() not in {configured_region, target_zone}:
+            raise GpuManagerError(
+                "Selected region/zone is not supported for Google Cloud CPU creation."
+            )
+        logger.info(
+            "Google Cloud CPU spawn pre-flight passed (Free Tier) machine_type=%s zone=%s",
+            machine_type,
+            target_zone,
+        )
+        return
 
-    logger.info(
-        "Google Cloud spawn pre-flight passed machine_type=%s zone=%s accelerator=%s",
-        machine_type,
-        target_zone,
-        accelerator_type or "built-in",
-    )
+    raise GpuManagerError(f"Unknown compute category '{category}' for Google Cloud spawn.")
 
 
 def validate_digitalocean_ssh_key(db: Session) -> dict[str, Any]:

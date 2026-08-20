@@ -162,6 +162,93 @@ def test_gcp_provider_create_instance(mock_client_cls):
 
 
 @patch("backend.gpu.providers.gcp_provider.GcpComputeClient")
+def test_gcp_provider_create_cpu_instance(mock_client_cls):
+    mock_client = MagicMock()
+    mock_client_cls.return_value = mock_client
+    mock_client.insert_instance.return_value = {"name": "op-cpu-1"}
+
+    creds = ProviderCredentials(
+        provider_name="google_cloud",
+        region="us-central1",
+        extra={
+            "project_id": "kaithi-gpu-test",
+            "zone": "us-central1-a",
+            "service_account_json": _sample_service_account(),
+            "ssh_private_key": _sample_ssh_private_key(),
+            "ssh_username": "ubuntu",
+        },
+    )
+    provider = GcpGpuProvider(creds)
+    with patch("backend.gpu.providers.gcp_provider.ssh_public_key_from_private", return_value="ubuntu:ssh-rsa AAA"):
+        instance = provider.create_instance(
+            SpawnRequest(
+                instance_type="e2-micro",
+                region="us-central1-a",
+                gpu_name="CPU (Free Tier)",
+                purpose=GpuPurpose.TRAINING,
+                ref="test-ref-cpu-001",
+                extra={"category": "CPU_FREE_TIER"},
+            )
+        )
+
+    assert instance.instance_id
+    mock_client.insert_instance.assert_called_once()
+    body = mock_client.insert_instance.call_args.args[0]
+    assert "guestAccelerators" not in body
+    assert body["disks"][0]["initializeParams"]["diskSizeGb"] == "30"
+    assert body["scheduling"]["onHostMaintenance"] == "MIGRATE"
+
+
+def test_list_google_cloud_cpu_free_tier_catalog(db_session):
+    service = CloudProviderService()
+    service.ensure_providers(db_session)
+
+    cpu_catalog = service.list_gpu_catalog(
+        db_session,
+        provider_name="google_cloud",
+        compute_type="cpu_free_tier",
+    )
+    assert cpu_catalog
+    assert all(row["provider_name"] == "google_cloud" for row in cpu_catalog)
+    assert all(row["category"] == "CPU_FREE_TIER" for row in cpu_catalog)
+    assert any(row["instance_type"] == "e2-micro" for row in cpu_catalog)
+
+
+@patch.object(GcpComputeClient, "validate_connection")
+@patch.object(GcpComputeClient, "check_gpu_quota_warning")
+@patch.object(GcpComputeClient, "accelerator_available")
+def test_gcp_cpu_spawn_preflight_skips_gpu_quota(
+    mock_accel,
+    mock_quota,
+    mock_validate,
+    db_session,
+):
+    from backend.gpu.services.spawn_preflight import validate_gpu_spawn
+
+    service = CloudProviderService()
+    service.ensure_providers(db_session)
+    _configure_google_cloud(db_session)
+
+    cpu_catalog = service.list_gpu_catalog(
+        db_session,
+        provider_name="google_cloud",
+        compute_type="cpu_free_tier",
+    )
+    cpu_entry = next(row for row in cpu_catalog if row["instance_type"] == "e2-micro")
+
+    mock_validate.return_value = {"ok": True, "message": "ok", "details": {}}
+    mock_quota.return_value = "GPU quota may be exhausted"
+    mock_accel.return_value = False
+
+    validate_gpu_spawn(
+        db_session,
+        provider_name="google_cloud",
+        catalog_id=cpu_entry["id"],
+    )
+    mock_quota.assert_not_called()
+
+
+@patch("backend.gpu.providers.gcp_provider.GcpComputeClient")
 def test_gcp_provider_validate_connection(mock_client_cls):
     mock_client = MagicMock()
     mock_client_cls.return_value = mock_client

@@ -82,6 +82,8 @@ class CloudProviderService:
                 db.add(record)
                 db.flush()
                 self._seed_catalog(db, record)
+            else:
+                self._reconcile_catalog_seed(db, record)
             providers.append(record)
         db.commit()
         return providers
@@ -103,6 +105,36 @@ class CloudProviderService:
                 metadata_json=entry.get("metadata_json"),
             )
             db.add(catalog)
+
+    def _reconcile_catalog_seed(self, db: Session, provider: CloudProvider) -> None:
+        """Insert catalog seed rows that are missing after a seed update."""
+        entries = DEFAULT_GPU_CATALOG.get(provider.provider_name, [])
+        for entry in entries:
+            exists = db.scalar(
+                select(GpuCatalog.id).where(
+                    GpuCatalog.provider_id == provider.id,
+                    GpuCatalog.instance_type == entry["instance_type"],
+                    GpuCatalog.region == entry["region"],
+                )
+            )
+            if exists is not None:
+                continue
+            db.add(
+                GpuCatalog(
+                    provider_id=provider.id,
+                    gpu_name=entry["gpu_name"],
+                    instance_type=entry["instance_type"],
+                    external_sku_id=entry.get("external_sku_id") or entry["instance_type"],
+                    vram_gb=entry["vram_gb"],
+                    cpu_cores=entry["cpu_cores"],
+                    ram_gb=entry["ram_gb"],
+                    region=entry["region"],
+                    hourly_cost=entry["hourly_cost"],
+                    category=entry.get("category", CATEGORY_GPU_PAID),
+                    free_tier_eligible=bool(entry.get("free_tier_eligible", False)),
+                    metadata_json=entry.get("metadata_json"),
+                )
+            )
 
     def list_providers(self, db: Session) -> list[dict[str, Any]]:
         self.ensure_providers(db)

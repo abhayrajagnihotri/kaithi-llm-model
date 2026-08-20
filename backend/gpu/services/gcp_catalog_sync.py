@@ -1,4 +1,4 @@
-"""Refresh Google Cloud GPU catalog entries from seed + live zone availability."""
+"""Refresh Google Cloud catalog entries from seed + live zone availability."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.gpu.services.gcp_api import GcpComputeClient
 from backend.models.cloud_provider import CloudProvider
-from backend.models.gpu_catalog import GpuCatalog
+from backend.models.gpu_catalog import CATEGORY_GPU_PAID, GpuCatalog
 from backend.services.cloud_provider_credentials import (
     decrypt_credentials_blob,
     parse_configuration_blob,
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 class GcpCatalogSyncService:
-    """Upsert seeded GCP GPU types and mark availability from the live zone API."""
+    """Upsert seeded GCP compute types and mark GPU availability from the live zone API."""
 
     def sync(self, db: Session, *, provider_record: CloudProvider) -> dict[str, Any]:
         if provider_record.provider_name != "google_cloud":
@@ -66,6 +66,8 @@ class GcpCatalogSyncService:
 
             metadata_dict = json.loads(metadata) if isinstance(metadata, str) else {}
             accelerator_type = str(metadata_dict.get("accelerator_type") or "").strip()
+            category = entry.get("category", CATEGORY_GPU_PAID)
+            free_tier_eligible = bool(entry.get("free_tier_eligible", False))
             is_available = True
             if accelerator_type:
                 is_available = accelerator_type in available_accelerators
@@ -90,6 +92,8 @@ class GcpCatalogSyncService:
                     ram_gb=entry["ram_gb"],
                     region=region,
                     hourly_cost=entry["hourly_cost"],
+                    category=category,
+                    free_tier_eligible=free_tier_eligible,
                     availability=is_available,
                     metadata_json=metadata,
                     last_synced_at=synced_at,
@@ -103,6 +107,8 @@ class GcpCatalogSyncService:
                 row.cpu_cores = entry["cpu_cores"]
                 row.ram_gb = entry["ram_gb"]
                 row.hourly_cost = entry["hourly_cost"]
+                row.category = category
+                row.free_tier_eligible = free_tier_eligible
                 row.availability = is_available
                 row.metadata_json = metadata
                 row.last_synced_at = synced_at
@@ -110,7 +116,7 @@ class GcpCatalogSyncService:
 
         db.commit()
         catalog_update_count = created + updated
-        message = "Google Cloud GPU catalog updated."
+        message = "Google Cloud catalog updated."
         if unavailable:
             message += (
                 f" {unavailable} GPU type(s) are unavailable in zone {zone} "
@@ -118,7 +124,7 @@ class GcpCatalogSyncService:
             )
 
         logger.info(
-            "GCP GPU catalog sync complete provider=google_cloud synced_at=%s zone=%s "
+            "GCP catalog sync complete provider=google_cloud synced_at=%s zone=%s "
             "catalog_update_count=%d unavailable=%d",
             synced_at.isoformat(),
             zone,

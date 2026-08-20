@@ -193,6 +193,35 @@ DEFAULT_GPU_CATALOG: dict[str, list[dict]] = {
         },
     ],
     "google_cloud": [
+        # --- Free Tier CPU compute (GCP Always Free e2-micro in select regions) ---
+        {
+            "gpu_name": "CPU (Free Tier)",
+            "instance_type": "e2-micro",
+            "external_sku_id": "e2-micro",
+            "vram_gb": 0.0,
+            "cpu_cores": 2,
+            "ram_gb": 1.0,
+            "region": "us-central1",
+            "hourly_cost": 0.0,
+            "category": "CPU_FREE_TIER",
+            "free_tier_eligible": True,
+            "metadata_json": '{"compute_family": "e2", "tier": "free_tier", "zone": "us-central1-a"}',
+        },
+        # --- Paid CPU compute ----------------------------------------------
+        {
+            "gpu_name": "CPU (Paid)",
+            "instance_type": "e2-small",
+            "external_sku_id": "e2-small",
+            "vram_gb": 0.0,
+            "cpu_cores": 2,
+            "ram_gb": 2.0,
+            "region": "us-central1",
+            "hourly_cost": 0.0168,
+            "category": "CPU_PAID",
+            "free_tier_eligible": False,
+            "metadata_json": '{"compute_family": "e2", "tier": "low_cost", "zone": "us-central1-a"}',
+        },
+        # --- Paid GPU compute ----------------------------------------------
         {
             "gpu_name": "NVIDIA T4",
             "instance_type": "n1-standard-4",
@@ -202,6 +231,8 @@ DEFAULT_GPU_CATALOG: dict[str, list[dict]] = {
             "ram_gb": 15.0,
             "region": "us-central1",
             "hourly_cost": 0.35,
+            "category": "GPU_PAID",
+            "free_tier_eligible": False,
             "metadata_json": '{"gpu_family": "T4", "accelerator_type": "nvidia-tesla-t4", "accelerator_count": 1, "zone": "us-central1-a", "tier": "low_cost"}',
         },
         {
@@ -213,6 +244,8 @@ DEFAULT_GPU_CATALOG: dict[str, list[dict]] = {
             "ram_gb": 16.0,
             "region": "us-central1",
             "hourly_cost": 0.70,
+            "category": "GPU_PAID",
+            "free_tier_eligible": False,
             "metadata_json": '{"gpu_family": "L4", "accelerator_type": "nvidia-l4", "accelerator_count": 1, "zone": "us-central1-a", "tier": "balanced"}',
         },
         {
@@ -224,6 +257,8 @@ DEFAULT_GPU_CATALOG: dict[str, list[dict]] = {
             "ram_gb": 85.0,
             "region": "us-central1",
             "hourly_cost": 3.67,
+            "category": "GPU_PAID",
+            "free_tier_eligible": False,
             "metadata_json": '{"gpu_family": "A100", "zone": "us-central1-a", "tier": "high_performance"}',
         },
         {
@@ -235,6 +270,8 @@ DEFAULT_GPU_CATALOG: dict[str, list[dict]] = {
             "ram_gb": 234.0,
             "region": "us-central1",
             "hourly_cost": 11.06,
+            "category": "GPU_PAID",
+            "free_tier_eligible": False,
             "metadata_json": '{"gpu_family": "H100", "zone": "us-central1-a", "tier": "high_performance"}',
         },
     ],

@@ -86,12 +86,14 @@ class GcpGpuProvider(GpuProvider):
         zone = self._resolve_zone(request)
         client = self._client(zone=zone)
         machine_type = request.instance_type
+        category = str(request.extra.get("category", "GPU_PAID") or "GPU_PAID").upper()
+        is_cpu = category in {"CPU_FREE_TIER", "CPU_PAID"}
         accelerator_type = str(request.extra.get("accelerator_type") or "").strip()
         accelerator_count = int(request.extra.get("accelerator_count") or 0)
-        if not accelerator_type:
+        if not accelerator_type and not is_cpu:
             accelerator_type = str(request.extra.get("external_sku_id") or "").strip()
-        if accelerator_count <= 0:
-            accelerator_count = int(request.extra.get("accelerator_count") or 1)
+        if accelerator_count <= 0 and accelerator_type:
+            accelerator_count = 1
 
         network = (extra.get("network") or "global/networks/default").strip()
         subnetwork = (extra.get("subnetwork") or "").strip()
@@ -142,7 +144,7 @@ class GcpGpuProvider(GpuProvider):
                     "autoDelete": True,
                     "initializeParams": {
                         "sourceImage": image,
-                        "diskSizeGb": "100",
+                        "diskSizeGb": "30" if is_cpu else "100",
                     },
                 }
             ],
@@ -154,7 +156,7 @@ class GcpGpuProvider(GpuProvider):
                 "kaithi-purpose": request.purpose.value.lower(),
             },
             "scheduling": {
-                "onHostMaintenance": "TERMINATE",
+                "onHostMaintenance": "MIGRATE" if is_cpu else "TERMINATE",
                 "automaticRestart": True,
             },
         }
